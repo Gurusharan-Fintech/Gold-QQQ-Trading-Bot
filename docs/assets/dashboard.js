@@ -4,7 +4,8 @@
   'use strict';
   document.documentElement.classList.add('js');
 
-  var API = 'https://raw.githubusercontent.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/main/docs/live_data.json';
+  var API = 'https://raw.githack.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/live-data/live_data.json';
+  var API_FALLBACK = 'https://raw.githubusercontent.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/live-data/live_data.json';
   var MAX_PAYLOAD_AGE_MS = 120000;
   var lastFreshPayload = null;
   var HOLIDAYS = new Set([
@@ -711,10 +712,16 @@
   var timer = null;
   async function poll() {
     var page = document.body.getAttribute('data-page') || ''; var open = marketOpen();
-    try {
-      var response = await fetch(API, {cache:'no-store'}); if (!response.ok) throw new Error('HTTP ' + response.status);
-      var payload = await response.json(); applyState(payload, 'api');
-    } catch (error) { applyState(null, 'offline'); }
+    var payload = null;
+    var urls = [API, API_FALLBACK];
+    for (var i = 0; i < urls.length && !payload; i++) {
+      try {
+        var sep = urls[i].indexOf('?') === -1 ? '?' : '&';
+        var response = await fetch(urls[i] + sep + 't=' + Date.now(), {cache:'no-store'});
+        if (response.ok) payload = await response.json();
+      } catch (error) {}
+    }
+    if (payload) { applyState(payload, 'api'); } else { applyState(null, 'offline'); }
     timer = setTimeout(poll, page === 'trades' ? (open ? 5000 : 10000) : 10000);
   }
 
