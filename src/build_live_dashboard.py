@@ -17,6 +17,7 @@ def slug(text: str) -> str:
 sys.path.insert(0, str(ROOT / "src"))
 import dashboard_shell  # noqa: E402
 import live_bot as lb  # noqa: E402
+from build_trades_dashboard import fix_embedded_trade_types  # noqa: E402
 
 CHECKS = ROOT / "reports" / "live_checks.csv"
 ORDERS = ROOT / "results" / "live_next_orders.json"
@@ -35,7 +36,7 @@ TEST_LABELS = {
     "reconciliation_hard_stop": "Position mismatch blocks trading",
     "tick_state_persistence": "Tick saves the state it changes",
     "sleeve_lifecycle": "Sleeve lifecycle rules pass",
-    "paper_order_place_cancel": "Broker access check passed",
+    "paper_order_place_cancel": "Broker order round-trip skipped (read-only)",
     "evening_eleven_steps": "Evening routine completes every step",
 }
 
@@ -67,6 +68,13 @@ def main() -> None:
     pause = lb.risk_paths()["pause"].exists()
     sell_all = lb.risk_paths()["sell_all"].exists()
 
+    ny_time = gate.get("ny_time") or (snapshot.get("bot") or {}).get("ny_time") or "unknown"
+    snapshot_generated = str(snapshot.get("generated_at") or "unknown")
+    dry_orders = queued.get("queued_orders", [])
+    dry_as_of = str(queued.get("as_of") or snapshot_generated[:10] or "unknown")
+    dry_note = str(queued.get("note") or "Dry run only. These orders were not sent to the broker.")
+    dry_label = f"{len(dry_orders)} not sent"
+
     test_rows = []
     for _, row in checks.iterrows():
         name = str(row["check"])
@@ -94,8 +102,8 @@ def main() -> None:
         f'<td class="num">{order["qty"]}</td><td>{esc(order["sleeve"])}</td>'
         f'<td>{esc(order["type"])}</td><td class="num">{order.get("stop_pct", "")}</td>'
         "</tr>"
-        for order in queued.get("queued_orders", [])
-    ) or '<tr><td colspan="6">No orders queued in the saved dry run</td></tr>'
+        for order in dry_orders
+    ) or f'<tr><td colspan="6">{esc(dry_note)}</td></tr>'
 
     def order_label(row: dict) -> str:
         return str(row.get("type") or "market").replace("_", "-")
@@ -156,14 +164,15 @@ def main() -> None:
 </div>
 
 <section class="section reveal" id="bot-status">
-  <div class="section-title"><h2>Bot status</h2><p>New York time <span data-live="ny-time">{esc(gate.get("ny_time", "unknown")[:16])}</span></p></div>
+  <div class="section-title"><h2>Bot status</h2><p>New York time <span data-live="ny-time">{esc(str(ny_time)[:16])}</span></p></div>
   <div class="split">
     <div class="panel"><div class="metric-list">
       <div class="metric-row"><strong>Trading gate</strong><span data-live="trading-gate">{esc(gate_label)}</span></div>
       <div class="metric-row"><strong>Paper account</strong><span data-live="paper-account">{"yes" if gate.get("paper") else "no"}</span></div>
       <div class="metric-row"><strong>Last evening run</strong><span data-live="last-evening-run">{esc(state.get("last_evening_run_date", "none"))}</span></div>
+      <div class="metric-row"><strong>Snapshot generated</strong><span>{esc(snapshot_generated)}</span></div>
       <div class="metric-row"><strong>Broker open orders</strong><span data-live="broker-open-orders">{len(broker_orders)}</span></div>
-      <div class="metric-row"><strong>Saved dry-run orders</strong><span data-live="saved-dry-run-orders">{len(queued.get("queued_orders", []))} not sent</span></div>
+      <div class="metric-row"><strong>Saved dry-run orders</strong><span data-live="saved-dry-run-orders">{esc(dry_label)}</span></div>
     </div></div>
     <div class="panel">{active_rows}</div>
   </div>
@@ -181,11 +190,11 @@ def main() -> None:
 </section>
 
 <section class="section reveal" id="dry-run-orders">
-  <div class="section-title"><h2>Saved next-open dry-run orders</h2></div>
+  <div class="section-title"><h2>Saved next-open dry-run orders</h2><p>{esc(dry_as_of)} — {esc(dry_note)}</p></div>
   <div class="panel"><div class="table-wrap"><table class="sortable">
   <thead><tr><th>Ticker</th><th>Side</th><th class="num">Quantity</th><th>Lane</th><th>Type</th><th class="num">Stop</th></tr></thead>
   <tbody>{order_rows}</tbody></table></div></div>
-  <p class="panel-note">Dry run only. These orders were not sent to the broker.</p>
+  <p class="panel-note">{esc(dry_note)}</p>
 </section>
 
 <section class="section reveal" id="sleeve-lifecycle">
@@ -214,7 +223,7 @@ def main() -> None:
   <div class="section-title"><h2>Checks</h2></div>
   <div class="filters" data-filter-table="bot-checks">
     <label>Result <select data-filter-column="1"><option value="all">All results</option>
-    <option value="pass">pass</option><option value="fail">fail</option></select></label>
+    <option value="pass">pass</option><option value="fail">fail</option><option value="skipped">skipped</option></select></label>
     <span data-filter-count></span>
   </div>
   <div class="panel"><table id="bot-checks" class="sortable">
@@ -225,7 +234,7 @@ def main() -> None:
 </body>
 </html>
 """
-    document = dashboard_shell.apply(document, "live")
+    document = fix_embedded_trade_types(dashboard_shell.apply(document, "live"))
     OUTPUT.write_text(document, encoding="utf-8")
     print(f"live: {OUTPUT}; checks {len(checks)}; gate {gate_label}")
 

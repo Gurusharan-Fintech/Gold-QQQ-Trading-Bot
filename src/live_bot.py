@@ -131,6 +131,13 @@ def order_id(trade_date: str, ticker: str, side: str, sleeve: str) -> str:
     return "lv-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
 
 
+def is_sleeve_order(order: dict) -> bool:
+    """Explicit sleeve flag, defaulting by sleeve label for older order records."""
+    if order.get("is_sleeve") is not None:
+        return bool(order["is_sleeve"])
+    return str(order.get("sleeve", "")) != "core"
+
+
 def stop_order_id(trade_date: str, ticker: str, side: str, sleeve: str, broker_id: str) -> str:
     """Make one stop ID per broker fill so repeated runs never duplicate stops."""
     key = f"{trade_date}|{ticker}|{side}|{sleeve}|{broker_id}"
@@ -378,6 +385,7 @@ def evening_summary_message(result: dict) -> str:
         "Queued orders: " + "; ".join(order_lines) + ".\n"
         f"Limits: pause {limits.get('pause_active', False)}, "
         f"bad day {limits.get('bad_day_soft', False) or limits.get('bad_day_hard', False)}, "
+        f"stale baseline {limits.get('baseline_stale', False)}, "
         f"borrowing stop {limits.get('borrowing_stop_active', False)}."
     )
 
@@ -460,13 +468,20 @@ def read_limits(state: dict, snapshot: dict, as_of: str, mode: str) -> dict:
     expected_previous = previous_trading_day(as_of)
     comparable = bool(
         previous_equity is not None
+        and float(previous_equity) > 0
         and previous_date == expected_previous
     )
+    baseline_stale = not comparable
     equity = float(snapshot["equity"])
     if comparable:
+        day_change: float | None = equity / float(previous_equity) - 1.0
+    elif previous_equity is not None and float(previous_equity) > 0:
+        # Never treat a missed run as a calm 0% day. Keep the last known
+        # equity for context, but flag the baseline as stale so new sleeve
+        # buys fail closed.
         day_change = equity / float(previous_equity) - 1.0
     else:
-        day_change = 0.0
+        day_change = None
     hard_drop = comparable and day_change <= float(config["bad_day_hard"])
     soft_drop = comparable and day_change <= float(config["bad_day_soft"])
 
@@ -481,6 +496,17 @@ def read_limits(state: dict, snapshot: dict, as_of: str, mode: str) -> dict:
         borrowing_stop = False
 
     alerts = []
+    baseline_warning = None
+    if baseline_stale:
+        change_text = (
+            f"{day_change:.2%} against last known equity" if day_change is not None
+            else "no last known equity"
+        )
+        baseline_warning = (
+            f"STALE BAD DAY BASELINE: last equity date {previous_date!r} is not "
+            f"the previous trading day {expected_previous}; {change_text}; "
+            "bad-day check unavailable, new sleeve buys blocked"
+        )
     pause_created = False
     hard_date = state.get("bad_day_hard_alert_date")
     soft_date = state.get("bad_day_soft_alert_date")
@@ -508,7 +534,9 @@ def read_limits(state: dict, snapshot: dict, as_of: str, mode: str) -> dict:
         "pause_created": pause_created,
         "sell_all_active": bool(sell_all_exists),
         "sell_all_file": str(paths["sell_all"]),
-        "bad_day_change": round(day_change, 6),
+        "baseline_stale": baseline_stale,
+        "baseline_warning": baseline_warning,
+        "bad_day_change": round(day_change, 6) if day_change is not None else None,
         "bad_day_hard": hard_drop,
         "bad_day_soft": bool(soft_drop and not hard_drop),
         "equity_high_water": round(high_water, 2),
@@ -637,7 +665,7 @@ def _reduce_buy_orders_for_capital(
         cash += notional if order["side"] == "sell" else -notional
 
     def buy_priority(order: dict) -> tuple:
-        return ("core" in order["sleeve"], order["ticker"])
+        return (not is_sleeve_order(order), order["ticker"])
 
     while (gross > cap + 0.01 or cash < -0.01):
         buys = sorted(
@@ -678,6 +706,7 @@ def desired_orders(
         sell_all or pause or limits.get("bad_day_soft", False)
         or limits.get("bad_day_hard", False)
         or limits.get("core_alert_active", False)
+        or limits.get("baseline_stale", False)
     )
     forced_exits = {
         ticker: int(qty)
@@ -694,24 +723,28 @@ def desired_orders(
         for ticker in set(current) | set(S.STUDY_TICKERS)
         if ticker in close.columns
     }
-    wanted: dict[str, dict] = {}
+    # Core and sleeve targets stay separate: the core never inherits a sleeve
+    # stop, and each sleeve keeps its own stop and distinct client order id.
+    desired: dict[str, list[dict]] = {}
 
-    def add(ticker: str, sleeve: str, qty: int, price: float, stop_pct: float | None) -> None:
+    def add(
+        ticker: str, sleeve: str, qty: int, price: float,
+        stop_pct: float | None, is_sleeve: bool,
+    ) -> None:
         if qty <= 0:
             return
-        if ticker not in wanted:
-            wanted[ticker] = {"sleeves": [], "qty": 0, "price": price, "stop_pct": stop_pct}
-        item = wanted[ticker]
-        item["qty"] += qty
-        item["sleeves"].append(sleeve)
-        if stop_pct is not None:
-            item["stop_pct"] = stop_pct
+        desired.setdefault(ticker, []).append(
+            {
+                "sleeve": sleeve, "qty": qty, "price": price,
+                "stop_pct": stop_pct, "is_sleeve": is_sleeve,
+            }
+        )
 
     if not sell_all:
         core_ticker = targets.get("core_target")
         if core_ticker and core_ticker in price_at:
             add(core_ticker, "core", whole_shares(sizing_cap, price_at[core_ticker]),
-                price_at[core_ticker], None)
+                price_at[core_ticker], None, False)
 
         sleeve_notional = 0.0
         for sleeve in targets.get("sleeves", []):
@@ -727,60 +760,77 @@ def desired_orders(
             if wanted_qty > 0:
                 sleeve_notional += wanted_qty * price_at[ticker]
                 add(ticker, f"{sleeve['idea']}_{ticker}", wanted_qty,
-                    price_at[ticker], sleeve["stop_pct"])
+                    price_at[ticker], sleeve["stop_pct"], True)
 
         # The live cap is always binding. Sleeves are fitted first, then the
         # core is reduced so sleeve exposure is funded by a smaller core.
         if sleeve_notional > sizing_cap:
-            for ticker, item in sorted(
-                [(key, value) for key, value in wanted.items() if "core" not in value["sleeves"]],
-                key=lambda pair: pair[0],
-            ):
-                if sleeve_notional <= sizing_cap:
-                    break
-                remove = min(
-                    item["qty"],
-                    int(math.ceil((sleeve_notional - cap) / max(item["price"], 0.01))),
-                )
-                item["qty"] -= remove
-                sleeve_notional -= remove * item["price"]
-                if item["qty"] <= 0:
-                    del wanted[ticker]
+            for ticker, parts in sorted(desired.items()):
+                for part in parts:
+                    if not part["is_sleeve"] or sleeve_notional <= sizing_cap:
+                        continue
+                    remove = min(
+                        part["qty"],
+                        int(math.ceil((sleeve_notional - sizing_cap) / max(part["price"], 0.01))),
+                    )
+                    part["qty"] -= remove
+                    sleeve_notional -= remove * part["price"]
+            for ticker, parts in list(desired.items()):
+                for part in list(parts):
+                    if part["qty"] <= 0:
+                        parts.remove(part)
+                if not parts:
+                    del desired[ticker]
         core_reduced = False
         core_limit = max(0.0, sizing_cap - sleeve_notional)
-        for ticker, item in list(wanted.items()):
-            if "core" in item["sleeves"]:
-                reduced = min(item["qty"], whole_shares(core_limit, item["price"]))
-                core_reduced = core_reduced or reduced < item["qty"]
-                item["qty"] = reduced
-                if item["qty"] <= 0:
-                    del wanted[ticker]
+        for ticker, parts in list(desired.items()):
+            for part in list(parts):
+                if not part["is_sleeve"]:
+                    reduced = min(part["qty"], whole_shares(core_limit, part["price"]))
+                    core_reduced = core_reduced or reduced < part["qty"]
+                    part["qty"] = reduced
+                    if part["qty"] <= 0:
+                        parts.remove(part)
+            if not parts:
+                del desired[ticker]
         limits["sleeve_funded_from_core"] = core_reduced or sleeve_notional == 0
     else:
         limits["sleeve_funded_from_core"] = True
 
+    def make_order(
+        ticker: str, side: str, qty: int, part: dict,
+    ) -> dict:
+        label = part["sleeve"]
+        return {
+            "id": order_id(str(end.date()), ticker, side, label),
+            "date": str(end.date()),
+            "ticker": ticker,
+            "side": side,
+            "qty": qty,
+            "sleeve": label,
+            "is_sleeve": bool(part["is_sleeve"]),
+            "type": "market_on_open",
+            "stop_pct": part["stop_pct"] if side == "buy" else None,
+            "cancel_stop_before": side == "sell",
+            "ref_price": round(float(part["price"]), 4),
+        }
+
     orders = []
-    for ticker, item in wanted.items():
-        label = "+".join(item["sleeves"])
+    for ticker, parts in desired.items():
         held = current.get(ticker, 0)
-        delta = item["qty"] - held
+        delta = sum(part["qty"] for part in parts) - held
         if delta == 0:
             continue
         side = "buy" if delta > 0 else "sell"
-        orders.append(
-            {
-                "id": order_id(str(end.date()), ticker, side, label),
-                "date": str(end.date()),
-                "ticker": ticker,
-                "side": side,
-                "qty": abs(delta),
-                "sleeve": label,
-                "type": "market_on_open",
-                "stop_pct": item["stop_pct"],
-                "cancel_stop_before": side == "sell",
-                "ref_price": round(float(item["price"]), 4),
-            }
-        )
+        # Sleeves are allocated first so stops belong only to sleeve shares.
+        ordered_parts = [p for p in parts if p["is_sleeve"]] + [p for p in parts if not p["is_sleeve"]]
+        remaining = abs(delta)
+        for part in ordered_parts:
+            take = min(part["qty"], remaining)
+            if take <= 0:
+                continue
+            remaining -= take
+            orders.append(make_order(ticker, side, take, part))
     for ticker, qty in forced_exits.items():
         orders.append(
             {
@@ -790,6 +840,7 @@ def desired_orders(
                 "side": "sell",
                 "qty": qty,
                 "sleeve": "sleeve_kill_exit",
+                "is_sleeve": True,
                 "type": "market_on_open",
                 "stop_pct": None,
                 "cancel_stop_before": True,
@@ -797,7 +848,7 @@ def desired_orders(
             }
         )
     for ticker, held in current.items():
-        if ticker not in wanted and held > 0:
+        if ticker not in desired and held > 0:
             orders.append(
                 {
                     "id": order_id(str(end.date()), ticker, "sell", "exit"),
@@ -806,6 +857,7 @@ def desired_orders(
                     "side": "sell",
                     "qty": held,
                     "sleeve": "exit",
+                    "is_sleeve": False,
                     "type": "market_on_open",
                     "stop_pct": None,
                     "cancel_stop_before": True,
@@ -813,6 +865,19 @@ def desired_orders(
                 }
             )
     orders = _reduce_buy_orders_for_capital(orders, current, price_at, snapshot, cap)
+    # Hard 5% buffer gate: no buy may be queued above sizing_cap.
+    oversized = [
+        order for order in orders
+        if order["side"] == "buy"
+        and int(order["qty"]) * float(order["ref_price"]) > sizing_cap + 0.01
+    ]
+    if oversized:
+        orders = [order for order in orders if order not in oversized]
+        limits["oversized_buys_dropped"] = len(oversized)
+    assert all(
+        int(order["qty"]) * float(order["ref_price"]) <= sizing_cap + 0.01
+        for order in orders if order["side"] == "buy"
+    ), "buy order exceeds 5% buffered sizing cap"
     limits["capital_cap"] = round(cap, 2)
     limits["investable_capital"] = round(cap, 2)
     limits["sizing_buffer"] = float(S.LIVE_SIZING_BUFFER)
@@ -833,19 +898,25 @@ def risk_checks(
         problems.append("order id already placed")
     if any(order["qty"] <= 0 or float(order["qty"]) != int(order["qty"]) for order in orders):
         problems.append("non-whole share quantity")
-    sleeves = {order["sleeve"] for order in orders if order["sleeve"] != "core"}
+    sleeves = {order["sleeve"] for order in orders if is_sleeve_order(order)}
     if len(sleeves) > 3:
         problems.append("too many sleeves")
-    tickers = [order["ticker"] for order in orders if order["side"] == "buy"]
-    if len(tickers) != len(set(tickers)):
+    buy_keys = [
+        (order["ticker"], order.get("sleeve", "")) for order in orders if order["side"] == "buy"
+    ]
+    if len(buy_keys) != len(set(buy_keys)):
         problems.append("duplicate buy ticker")
     for order in orders:
         if float(order.get("ref_price", 0.0)) <= 0:
             problems.append("order missing ref price")
-    if limits.get("pause_active") or limits.get("bad_day_soft") or limits.get("bad_day_hard") or limits.get("core_alert_active"):
+    if (
+        limits.get("pause_active") or limits.get("bad_day_soft")
+        or limits.get("bad_day_hard") or limits.get("core_alert_active")
+        or limits.get("baseline_stale")
+    ):
         sleeve_buys = [
             order for order in orders
-            if order["side"] == "buy" and "core" not in order["sleeve"]
+            if order["side"] == "buy" and is_sleeve_order(order)
         ]
         if sleeve_buys:
             problems.append("new sleeve buy while sleeve trading is limited")
@@ -938,7 +1009,7 @@ def evening_run(
     current = copy.deepcopy(state) if state is not None else load_json(ROOT / config["state"])
     if snapshot is None and trading_client is not None:
         snapshot = broker_snapshot(trading_client)
-    trade_date = as_of or str(pd.Timestamp.now().date())
+    trade_date = as_of or datetime.now(ZoneInfo("America/New_York")).date().isoformat()
     first_run = is_first_real_run(current)
     result: dict = {
         "mode": mode, "as_of": trade_date, "steps": [], "queued_orders": [],
@@ -1006,6 +1077,8 @@ def evening_run(
                 if limits["sell_all_active"]:
                     limits["sell_all_active"] = True
                 if mode == "real":
+                    if limits.get("baseline_warning"):
+                        send_alert(limits["baseline_warning"], telegram=True)
                     for message in limits["alerts"]:
                         send_alert(message, telegram=True)
             frames, source = download_live_prices(trade_date, write=(mode == "real"))
@@ -1036,6 +1109,7 @@ def evening_run(
                 "pause_active": limits.get("pause_active", False),
                 "sell_all_active": limits.get("sell_all_active", False),
                 "bad_day_soft": limits.get("bad_day_soft", False),
+                "baseline_stale": limits.get("baseline_stale", False),
                 "borrowing_stop_active": limits.get("borrowing_stop_active", False),
             })
         elif step == "risk_checks":
@@ -1126,10 +1200,11 @@ def morning_run(
             ticker = str(order.symbol)
             broker_id = str(order.id)
             client_id = str(getattr(order, "client_order_id", "") or "")
-            queued_order = queued.get(client_id, {})
+            queued_order = dict(queued.get(client_id, {}))
             sleeve = str(queued_order.get("sleeve") or "")
             if not sleeve:
                 sleeve = "core" if ticker in core_tickers else "sleeve"
+                queued_order["sleeve"] = sleeve
             fill_price = float(order.filled_avg_price)
             qty = int(order.filled_qty)
             fill = {
@@ -1154,7 +1229,7 @@ def morning_run(
                 today_fills.append(fill)
 
             stop_pct = queued_order.get("stop_pct")
-            if side != "buy" or sleeve == "core" or stop_pct is None:
+            if side != "buy" or not is_sleeve_order(queued_order) or stop_pct is None:
                 continue
             stop_pct = float(stop_pct)
             stop_price = round(fill_price * (1.0 - stop_pct), 2)
@@ -1220,9 +1295,16 @@ def morning_run(
     }
 
 
+def is_paper_enabled(raw: str | None) -> bool:
+    """Explicit ALPACA_PAPER parsing; only unset defaults to paper true."""
+    if raw is None:
+        return True
+    return str(raw).strip().lower() in {"true", "1", "yes"}
+
+
 def real_run_allowed(trading_client: TradingClient) -> dict:
     account = trading_client.get_account()
-    paper = bool(dotenv_values(ROOT / ".env").get("ALPACA_PAPER", ""))
+    paper = is_paper_enabled(dotenv_values(ROOT / ".env").get("ALPACA_PAPER"))
     now_et = datetime.now(ZoneInfo("America/New_York"))
     start, end = load_json(CONFIG)["real_run_hours_et"]
     return {

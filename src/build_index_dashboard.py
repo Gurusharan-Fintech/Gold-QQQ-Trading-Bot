@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import dashboard_shell  # noqa: E402
 import live_bot as lb  # noqa: E402
+from build_trades_dashboard import fix_embedded_trade_types  # noqa: E402
 
 OUTPUT = ROOT / "dashboard" / "index.html"
 SNAPSHOT = ROOT / "results" / "live_snapshot.json"
@@ -20,6 +21,11 @@ STARTING_CASH = 100_000.0
 
 def esc(value) -> str:
     return html.escape(str(value))
+
+
+def signed_dollar(value: float) -> str:
+    prefix = "+" if value > 0 else "-" if value < 0 else ""
+    return f"{prefix}${abs(value):,.2f}"
 
 
 def portfolio_chart(history: list[dict]) -> str:
@@ -119,13 +125,22 @@ def main() -> None:
         float(item.get("qty", 0)) * float(item.get("price", 0))
         for item in positions
     )
-    exposure_pct = min(exposure_value / max(equity, 1), 1.0)
-    last_run = str(state.get("last_evening_run_date", ""))
-    if last_run:
-        parsed = datetime.strptime(last_run, "%Y-%m-%d")
-        last_run_label = f"{parsed.day} {parsed.strftime('%B')}"
-    else:
-        last_run_label = "none"
+    exposure_pct = exposure_value / max(equity, 1)
+    generated_at = str(live_payload.get("generated_at") or "")
+    last_run = str(
+        (live_payload.get("bot") or {}).get("last_evening_run")
+        or state.get("last_evening_run_date")
+        or generated_at[:10]
+        or ""
+    )
+    try:
+        last_run_label = datetime.strptime(last_run[:10], "%Y-%m-%d").strftime("%d %B %Y")
+    except ValueError:
+        last_run_label = last_run or "none"
+    try:
+        snapshot_label = datetime.fromisoformat(generated_at).strftime("%d %B %Y")
+    except ValueError:
+        snapshot_label = generated_at[:10] or "unknown"
     position_text = "one position" if position_count == 1 else f"{position_count} positions"
 
     document = f"""<!DOCTYPE html>
@@ -146,7 +161,7 @@ def main() -> None:
     <div class="glass kpi"><div class="label">Current account balance</div>
       <div class="figure" data-live="equity">${equity:,.2f}</div></div>
     <div class="glass kpi"><div class="label">Profit or loss</div>
-      <div class="figure {pnl_class}" data-live="pnl">{'+' if pnl > 0 else ''}${pnl:,.2f}</div></div>
+      <div class="figure {pnl_class}" data-live="pnl">{signed_dollar(pnl)}</div></div>
   </div>
 </div>
 
@@ -163,15 +178,16 @@ def main() -> None:
   <div class="glass portfolio-panel">{portfolio_chart(history)}</div>
   <div class="status-strip">
     <span class="status-label">{esc(regime_label)}</span>
-    <span class="status-label">{exposure_pct:.0%} exposure</span>
+    <span class="status-label" data-live="exposure">{exposure_pct:.1%} exposure</span>
     <span class="status-label">{esc(position_text)}</span>
-    <span class="status-label">Last trading run {esc(last_run_label)}</span>
+    <span class="status-label" data-live="last-trading-run">Last trading run {esc(last_run_label)}</span>
+    <span class="status-label">Snapshot {esc(snapshot_label)}</span>
   </div>
 </section>
 </body>
 </html>
 """
-    document = dashboard_shell.apply(document, "index")
+    document = fix_embedded_trade_types(dashboard_shell.apply(document, "index"))
     OUTPUT.write_text(document, encoding="utf-8")
     print(f"index: {OUTPUT}; equity ${equity:,.2f}; history {len(history)}; run {last_run_label}")
 

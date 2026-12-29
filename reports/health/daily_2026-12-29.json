@@ -1,0 +1,71 @@
+{
+  "date": "2026-12-29",
+  "generated_at": "2026-12-29T13:43:59.873142-05:00",
+  "overall": "FAIL",
+  "pass": false,
+  "failed_checks": [
+    "evening_run"
+  ],
+  "checks": {
+    "tick_task": {
+      "pass": true,
+      "reason": "tick task enabled and Ready",
+      "values": {
+        "task_name": "Gold-QQQ-Trading-Bot-Tick",
+        "enabled": true,
+        "state": "Ready"
+      }
+    },
+    "evening_run": {
+      "pass": false,
+      "reason": "last successful evening run is stale (cutoff 2026-12-28)",
+      "values": {
+        "state_last_evening_run_date": "2026-12-01",
+        "latest_successful_log_date": "2026-12-01",
+        "latest_successful_log": "live_evening_2026-12-01.log",
+        "cutoff_date": "2026-12-28",
+        "state_fresh": false,
+        "log_fresh": false
+      }
+    },
+    "pnl_endpoint": {
+      "pass": true,
+      "reason": "P&L endpoint fresh (3.5s old)",
+      "values": {
+        "ok": true,
+        "generated_at": "2026-12-29T18:44:03.370389+00:00",
+        "age_seconds": 3.5,
+        "max_age_seconds": 120
+      }
+    },
+    "state_vs_broker": {
+      "pass": true,
+      "reason": "state holdings match broker positions",
+      "values": {
+        "state_positions": {
+          "GLD": 279
+        },
+        "broker_positions": {
+          "GLD": 279
+        },
+        "mismatches": []
+      }
+    },
+    "dashboard_snapshot": {
+      "pass": true,
+      "reason": "dashboard snapshot fresh and embedded in index.html",
+      "values": {
+        "snapshot_generated_at": "2026-12-29T18:03:47.455987+00:00",
+        "snapshot_ny_date": "2026-12-29",
+        "cutoff_date": "2026-12-28",
+        "trading_days_stale": 0,
+        "index_contains_generated_at": true
+      }
+    }
+  },
+  "alert": {
+    "attempted": false,
+    "sent": false,
+    "reason": "dry-run"
+  }
+}

@@ -1,10 +1,6 @@
-# SWITCHBACK
+# Gold / QQQ Trading Bot
 
-Live read-only paper dashboard: https://wbapp-xslqsvtgunxbngwmfzmb3a.apps.workbuddy.host/?sharecode=D5TKTKDH6Y
-
-Public repository: https://github.com/Gurusharan-Fintech/Workbuddy-Trading-Bot
-
-SWITCHBACK is a QQQ/GLD core strategy with dip-buy sleeves. It is tested once
+The Gold / QQQ Trading Bot runs the SWITCHBACK strategy, a QQQ/GLD core strategy with dip-buy sleeves. It is tested once
 on a locked out-of-sample window and run against an Alpaca paper account.
 All rules live in `config/signals.py` and `config/account.json`; the dashboard
 layer is read-only and never changes a rule.
@@ -94,8 +90,8 @@ For live updates, run `src/run_live_pnl.bat` or wait for the scheduled task.
 The batch starts `src/live_pnl_watchdog.py` with `pythonw.exe`. The watchdog
 checks `http://127.0.0.1:8765/api` and starts `src/live_pnl_server.py` only
 when no process is listening. It uses no console window, so closing a console
-cannot terminate the service. `ClaudeTradingBotPnL` starts the watchdog at
-logon, and `ClaudeTradingBotPnLWatchdog` repeats the check every five minutes.
+cannot terminate the service. `Gold-QQQ-Trading-Bot-PnL` starts the watchdog at
+logon, and `Gold-QQQ-Trading-Bot-PnL-Watchdog` repeats the check every five minutes.
 
 The old task launched a console-bound batch file. Windows reported result
 `-1073741510` (`0xC000013A`), meaning the console process was terminated. The
@@ -131,9 +127,9 @@ Two Windows tasks make up the scheduler setup:
 
 | Task | Trigger | Purpose |
 |---|---|---|
-| `ClaudeTradingBotTick` | Every 30 minutes | Runs `src/tick.py --real` from the project root. It checks the New York time, runs the evening or morning routine when due, and sends missed-run alerts. |
-| `ClaudeTradingBotPnL` | At logon for the current Windows user | Runs `src/live_pnl_watchdog.py` with `pythonw.exe`. The watchdog starts the read-only service only when no process is listening. |
-| `ClaudeTradingBotPnLWatchdog` | Every 5 minutes | Repeats the no-console endpoint check and starts a missing service without creating a duplicate listener. |
+| `Gold-QQQ-Trading-Bot-Tick` | Every 30 minutes | Runs `src/tick.py --real` from the project root. It checks the New York time, runs the evening or morning routine when due, and sends missed-run alerts. |
+| `Gold-QQQ-Trading-Bot-PnL` | At logon for the current Windows user | Runs `src/live_pnl_watchdog.py` with `pythonw.exe`. The watchdog starts the read-only service only when no process is listening. |
+| `Gold-QQQ-Trading-Bot-PnL-Watchdog` | Every 5 minutes | Repeats the no-console endpoint check and starts a missing service without creating a duplicate listener. |
 
 All three tasks run as `gurus`. The P&L server must stay running for the live
 Trading Desk view to poll `http://127.0.0.1:8765/api`. It reads broker data

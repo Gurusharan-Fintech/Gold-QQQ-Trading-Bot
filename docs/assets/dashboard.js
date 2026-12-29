@@ -4,7 +4,9 @@
   'use strict';
   document.documentElement.classList.add('js');
 
-  var API = 'https://raw.githubusercontent.com/Gurusharan-Fintech/Workbuddy-Trading-Bot/main/docs/live_data.json';
+  var API = 'https://raw.githubusercontent.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/main/docs/live_data.json';
+  var MAX_PAYLOAD_AGE_MS = 120000;
+  var lastFreshPayload = null;
   var HOLIDAYS = new Set([
     '2026-01-01','2026-01-19','2026-02-16','2026-04-03','2026-05-25',
     '2026-06-19','2026-07-03','2026-09-07','2026-11-26','2026-12-25',
@@ -568,7 +570,108 @@
     });
   }
 
-  function paint(payload, state) {
+  function timestampMs(value) {
+    if (!value) return null;
+    var parsed = Date.parse(value);
+    return isFinite(parsed) ? parsed : null;
+  }
+
+  function payloadTimestamp(payload) {
+    if (!payload) return null;
+    return payload.generated_at || (payload.bot && payload.bot.ny_time) || null;
+  }
+
+  function isFreshPayload(payload, nowMs) {
+    if (!payload || payload.ok !== true) return false;
+    var ms = timestampMs(payload.generated_at);
+    return ms !== null && Math.abs(nowMs - ms) <= MAX_PAYLOAD_AGE_MS;
+  }
+
+  function ageLabel(ms, nowMs) {
+    if (ms === null) return 'unknown age';
+    var seconds = Math.max(0, Math.round((nowMs - ms) / 1000));
+    if (seconds < 60) return seconds + 's ago';
+    var minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return minutes + 'm ' + (seconds % 60) + 's ago';
+    var hours = Math.floor(minutes / 60);
+    if (hours < 48) return hours + 'h ' + (minutes % 60) + 'm ago';
+    return Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h ago';
+  }
+
+  function formatTimestamp(value) {
+    var ms = timestampMs(value);
+    if (ms === null) return String(value || 'unknown');
+    return new Date(ms).toLocaleString('en-US', {
+      timeZone:'America/New_York', year:'numeric', month:'short', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
+    }) + ' ET';
+  }
+
+  function snapshotDate(value) {
+    var ms = timestampMs(value);
+    if (ms === null) return String(value || 'unknown').slice(0, 10);
+    return new Date(ms).toLocaleDateString('en-US', {
+      timeZone:'America/New_York', year:'numeric', month:'short', day:'2-digit'
+    });
+  }
+
+  function ensureStatusNodes() {
+    var status = document.getElementById('live-status');
+    var updated = document.getElementById('live-updated');
+    var head = document.querySelector('.page-head');
+    var hero = document.querySelector('.hero');
+    if (!status) {
+      status = document.createElement('span');
+      status.id = 'live-status';
+      status.className = 'live-status delayed';
+      status.textContent = 'SNAPSHOT';
+      if (head) head.appendChild(status);
+      else if (hero) hero.insertBefore(status, hero.querySelector('.kpi-grid'));
+      else document.body.insertBefore(status, document.body.firstChild);
+    }
+    if (!updated) {
+      updated = document.createElement('div');
+      updated.id = 'live-updated';
+      updated.className = 'status-label';
+      updated.textContent = 'Last updated: unknown';
+      if (head) head.appendChild(updated);
+      else if (hero) hero.insertBefore(updated, hero.querySelector('.kpi-grid'));
+      else document.body.insertBefore(updated, status.nextSibling);
+    }
+  }
+
+  function updateFreshnessLine(payload, note) {
+    var node = document.getElementById('live-updated'); if (!node) return;
+    var ts = payloadTimestamp(payload);
+    var text = 'Last updated: ' + formatTimestamp(ts) + ' (' + ageLabel(timestampMs(ts), Date.now()) + ')';
+    if (note) text += ' — ' + note;
+    node.textContent = text;
+  }
+
+  function applyState(payload, mode) {
+    var now = Date.now();
+    var fresh = mode === 'api' && isFreshPayload(payload, now);
+    if (fresh) lastFreshPayload = payload;
+    if (mode === 'offline' && lastFreshPayload) payload = lastFreshPayload;
+    var state, tone, note;
+    if (fresh) {
+      state = 'LIVE'; tone = 'live'; note = 'fresh feed';
+    } else if (mode === 'cached') {
+      state = 'SNAPSHOT ' + snapshotDate(payloadTimestamp(payload)); tone = 'delayed'; note = 'cached snapshot';
+    } else if (mode === 'offline') {
+      state = 'OFFLINE'; tone = 'offline';
+      note = lastFreshPayload ? 'age of last good payload' : 'feed unavailable; showing cached snapshot';
+    } else if (payload && payload.ok === true) {
+      state = 'DELAYED'; tone = 'delayed'; note = 'stale feed';
+    } else {
+      state = 'OFFLINE'; tone = 'offline';
+      note = lastFreshPayload ? 'age of last good payload; feed error' : 'feed error';
+    }
+    paint(payload || snapshot(), state, tone);
+    updateFreshnessLine(payload || snapshot(), note);
+  }
+
+  function paint(payload, state, tone) {
     var account = payload.account || {}; var summary = payload.summary || {};
     var equity = Number(account.equity || 0); var pnl = Number(summary.pnl_vs_start || 0);
     var daily = Number(summary.daily_change || 0); var unrealized = Number(summary.unrealized_pnl || 0);
@@ -591,9 +694,13 @@
       setLiveText('sell-everything', bot.sell_everything ? 'active' : 'clear');
       setLiveText('borrowing-stop', bot.borrowing_stop ? 'active' : 'clear');
     }
+    var exposure = (payload.positions || []).reduce(function (sum, item) { return sum + Number(item.qty || 0) * Number(item.price || item.last || item.bid || 0); }, 0);
+    setLiveText('exposure', (equity > 0 ? exposure / equity * 100 : 0).toFixed(1) + '% exposure');
+    if (bot.last_evening_run) setLiveText('last-trading-run', 'Last trading run ' + bot.last_evening_run);
     renderPositions(payload); renderOpenOrders(payload); renderSleeves(payload); renderMeters(payload); renderPortfolio(payload);
     var status = document.getElementById('live-status'); if (!status) return;
-    status.textContent = state; status.className = 'live-status ' + state.toLowerCase();
+    status.textContent = state;
+    status.className = 'live-status ' + (tone || (state === 'LIVE' ? 'live' : state === 'OFFLINE' ? 'offline' : 'delayed'));
   }
 
   function snapshot() {
@@ -605,9 +712,9 @@
   async function poll() {
     var page = document.body.getAttribute('data-page') || ''; var open = marketOpen();
     try {
-      var response = await fetch(API + '?t=' + Date.now(), {cache:'no-store'}); if (!response.ok) throw new Error('HTTP ' + response.status);
-      var payload = await response.json(); paint(payload, payload.ok ? (open ? 'LIVE' : 'DELAYED') : 'DELAYED');
-    } catch (error) { paint(snapshot(), 'OFFLINE'); }
+      var response = await fetch(API, {cache:'no-store'}); if (!response.ok) throw new Error('HTTP ' + response.status);
+      var payload = await response.json(); applyState(payload, 'api');
+    } catch (error) { applyState(null, 'offline'); }
     timer = setTimeout(poll, page === 'trades' ? (open ? 5000 : 10000) : 10000);
   }
 
@@ -627,7 +734,9 @@
     tooltip = initTooltips();
     initTables(); initFilters(); initDisclosures(); initHeatmap(); initLegends(); initRanges(); initPortfolioRanges();
     initCrosshairs(); initCalendar(); initReveal(); initChartDraw(); initStickySubnav(); initSubnavHighlight(); initSearch(); initWidgetTabs();
-    var cached = snapshot(); paint(cached, cached.ok ? (marketOpen() ? 'LIVE' : 'DELAYED') : 'OFFLINE'); poll();
+    ensureStatusNodes();
+    applyState(snapshot(), 'cached');
+    poll();
   }
 
   function initDisclosures() {

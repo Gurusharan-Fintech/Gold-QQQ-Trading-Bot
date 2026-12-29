@@ -8,12 +8,15 @@ write endpoint and never changes a config, order, or position.
 from __future__ import annotations
 
 import json
+import os
 import sys
+import threading
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -36,6 +39,40 @@ LEGACY_ORDERS = ROOT / "archive" / "legacy_account" / "legacy_order_ids.json"
 PORTFOLIO_HISTORY = ROOT / "results" / "portfolio_history.json"
 STARTING_BALANCE = float(S.STARTING_CAPITAL)
 OPEN_STATUSES = {"new", "accepted", "pending_new", "partially_filled"}
+BROKER_TIMEOUT = 6.0
+SERVER_TIMEOUT = 20.0
+
+# pythonw.exe provides no console streams; keep print/tracebacks safe.
+if sys.stdout is None or sys.stderr is None:
+    _service_log = ROOT / "logs" / "live_pnl_service.log"
+    _service_log.parent.mkdir(parents=True, exist_ok=True)
+    _stream = _service_log.open("a", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = _stream
+    if sys.stderr is None:
+        sys.stderr = _stream
+
+
+def bounded_call(func: Any, timeout: float, label: str) -> tuple[Any, str | None]:
+    """Run a read-only SDK call with a hard deadline; degrade to a warning."""
+    box: dict[str, Any] = {}
+
+    def worker() -> None:
+        try:
+            box["value"] = func()
+        except Exception as exc:
+            box["error"] = f"{label} unavailable: {type(exc).__name__}: {str(exc)[:120]}"
+        finally:
+            box["done"] = True
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        return None, f"{label} timed out after {timeout}s"
+    if "error" in box:
+        return None, box["error"]
+    return box.get("value"), None
 
 
 def iso_now() -> str:
@@ -89,14 +126,19 @@ def data_client() -> StockHistoricalDataClient:
     )
 
 
-def order_row(order: Any, source: str = "alpaca_order") -> dict:
+def order_row(
+    order: Any,
+    source: str = "alpaca_order",
+    log_rows_cache: list[dict] | None = None,
+) -> dict:
     filled_qty = float(getattr(order, "filled_qty", 0) or 0)
     qty = float(getattr(order, "qty", 0) or 0)
     price = getattr(order, "filled_avg_price", None)
     client_id = str(getattr(order, "client_order_id", "") or "")
     order_type = enum_value(getattr(order, "type", None))
     intent_type = order_type
-    for row in log_rows():
+    rows = log_rows_cache if log_rows_cache is not None else log_rows()
+    for row in rows:
         if row["client_order_id"] == client_id and row.get("type"):
             intent_type = str(row["type"])
             break
@@ -187,22 +229,28 @@ def fifo_realized(rows: list[dict]) -> tuple[dict[str, float], dict[str, float]]
     return realized_by_order, dict(realized_by_date)
 
 
-def latest_prices(positions: list[Any]) -> tuple[dict[str, dict], list[str]]:
+def latest_prices(
+    positions: list[Any], timeout: float = BROKER_TIMEOUT
+) -> tuple[dict[str, dict], list[str]]:
     symbols = sorted({str(position.symbol) for position in positions})
     if not symbols:
         return {}, []
-    try:
-        quotes = data_client().get_stock_latest_quote(
+    quotes, warning = bounded_call(
+        lambda: data_client().get_stock_latest_quote(
             StockLatestQuoteRequest(symbol_or_symbols=symbols)
-        )
-    except Exception as exc:
+        ),
+        timeout=timeout,
+        label="latest quote",
+    )
+    problems: list[str] = []
+    if warning:
+        problems.append(warning)
         quotes = {}
     broker_prices = {
         str(position.symbol): float(getattr(position, "current_price", 0) or 0)
         for position in positions
     }
     prices: dict[str, dict] = {}
-    problems: list[str] = []
     for symbol in symbols:
         quote = quotes.get(symbol) if isinstance(quotes, dict) else None
         bid = float(getattr(quote, "bid_price", 0) or 0) if quote else 0.0
@@ -219,23 +267,36 @@ def latest_prices(positions: list[Any]) -> tuple[dict[str, dict], list[str]]:
     return prices, problems
 
 
-def portfolio_history(client: Any, current_equity: float) -> list[dict]:
+def portfolio_history(
+    client: Any,
+    current_equity: float,
+    warnings: list[str] | None = None,
+    timeout: float = BROKER_TIMEOUT,
+) -> list[dict]:
     """Build a dated equity series from the read-only all-history endpoint."""
-    try:
-        history = client.get_portfolio_history(
+    history, warning = bounded_call(
+        lambda: client.get_portfolio_history(
             GetPortfolioHistoryRequest(period="all", timeframe="1D")
-        )
+        ),
+        timeout=timeout,
+        label="portfolio history",
+    )
+    rows = []
+    try:
+        if history is not None:
+            for timestamp, equity in zip(history.timestamp, history.equity):
+                value = float(equity)
+                if value <= 0:
+                    continue
+                stamp = datetime.fromtimestamp(float(timestamp), timezone.utc).astimezone(
+                    ZoneInfo("America/New_York")
+                )
+                rows.append({"date": stamp.date().isoformat(), "value": round(value, 2)})
+    except Exception as exc:
+        warning = f"portfolio history parse failed: {type(exc).__name__}: {str(exc)[:120]}"
         rows = []
-        for timestamp, equity in zip(history.timestamp, history.equity):
-            value = float(equity)
-            if value <= 0:
-                continue
-            stamp = datetime.fromtimestamp(float(timestamp), timezone.utc).astimezone(
-                ZoneInfo("America/New_York")
-            )
-            rows.append({"date": stamp.date().isoformat(), "value": round(value, 2)})
-    except Exception:
-        rows = []
+    if warning and warnings is not None:
+        warnings.append(warning)
     if not rows:
         today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
         return [{"date": today, "value": round(float(current_equity), 2)}]
@@ -251,12 +312,24 @@ def portfolio_history(client: Any, current_equity: float) -> list[dict]:
     return rows
 
 
-def previous_session_close(client: Any) -> tuple[str | None, float | None]:
+def previous_session_close(
+    client: Any,
+    warnings: list[str] | None = None,
+    timeout: float = BROKER_TIMEOUT,
+) -> tuple[str | None, float | None]:
     """Read the latest completed session close from 15-minute portfolio history."""
-    try:
-        history = client.get_portfolio_history(
+    history, warning = bounded_call(
+        lambda: client.get_portfolio_history(
             GetPortfolioHistoryRequest(period="5D", timeframe="15Min")
-        )
+        ),
+        timeout=timeout,
+        label="previous session close",
+    )
+    if warning and warnings is not None:
+        warnings.append(warning)
+    try:
+        if history is None:
+            return None, None
         today = datetime.now(ZoneInfo("America/New_York")).date()
         completed = []
         for timestamp, equity in zip(history.timestamp, history.equity):
@@ -266,7 +339,9 @@ def previous_session_close(client: Any) -> tuple[str | None, float | None]:
             if stamp.date() < today:
                 completed.append((stamp.date().isoformat(), float(equity)))
         return completed[-1] if completed else (None, None)
-    except Exception:
+    except Exception as exc:
+        if warnings is not None:
+            warnings.append(f"previous session close parse failed: {type(exc).__name__}")
         return None, None
 
 
@@ -278,7 +353,7 @@ def bot_status_payload(open_order_count: int) -> dict:
     lifecycle = load_json(ROOT / "results" / "lifecycle_rotation_dry.json")
     env = dotenv_values(ROOT / ".env")
     start_hour, end_hour = load_json(ROOT / "config" / "live.json")["real_run_hours_et"]
-    paper = bool(env.get("ALPACA_PAPER", ""))
+    paper = lb.is_paper_enabled(env.get("ALPACA_PAPER"))
     gate_open = paper and start_hour <= now.hour < end_hour
     sleeves = []
     for ticker, item in sorted(lifecycle.get("statuses", {}).items()):
@@ -342,8 +417,12 @@ def collect_payload() -> dict:
         cash = float(account.cash)
         buying_power = float(account.buying_power)
 
-        order_rows = [order_row(order, "alpaca_fill") for order in orders]
-        trade_rows = order_rows + log_rows()
+        rows_from_logs = log_rows()
+        order_rows = [
+            order_row(order, "alpaca_fill", log_rows_cache=rows_from_logs)
+            for order in orders
+        ]
+        trade_rows = order_rows + rows_from_logs
         realized_by_order, realized_by_date = fifo_realized(trade_rows)
         for row in trade_rows:
             if row["id"] in realized_by_order:
@@ -384,14 +463,16 @@ def collect_payload() -> dict:
             for ticker, item in sorted(tracked.items())
         ]
         realized_total = sum(realized_by_order.values())
-        history = portfolio_history(client, equity)
+        history = portfolio_history(client, equity, warnings=warnings)
         try:
             PORTFOLIO_HISTORY.write_text(
                 json.dumps(history, indent=2) + "\n", encoding="utf-8"
             )
         except Exception:
             pass
-        baseline_date, baseline_equity = previous_session_close(client)
+        baseline_date, baseline_equity = previous_session_close(
+            client, warnings=warnings
+        )
         daily_change = (
             round(equity - float(baseline_equity), 2)
             if baseline_equity is not None else 0.0
@@ -437,11 +518,29 @@ def collect_payload() -> dict:
         return base
 
 
+def health_payload() -> dict:
+    """Fast status payload that never touches the broker."""
+    now = datetime.now(ZoneInfo("America/New_York"))
+    return {
+        "status": "ok",
+        "ok": True,
+        "ny_time": now.isoformat(),
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "LivePnL/1.0"
+    timeout = SERVER_TIMEOUT
 
     def log_message(self, format: str, *args: Any) -> None:
         return
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Avoid full tracebacks for aborted client connections."""
+        print(
+            f"Connection error from {client_address}: {sys.exc_info()[0].__name__}",
+            flush=True,
+        )
 
     def _send(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -451,11 +550,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, TimeoutError):
+            return
 
     def do_GET(self) -> None:  # noqa: N802
+        path = urlsplit(self.path).path
+        if path == "/health":
+            self._send(200, health_payload())
+            return
         payload = collect_payload()
-        self._send(200 if payload["ok"] else 200, payload)
+        self._send(200, payload)
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         self._send(200, {"ok": True, "generated_at": iso_now()})
@@ -471,9 +577,15 @@ class Handler(BaseHTTPRequestHandler):
         )
 
 
+class PnLHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    timeout = SERVER_TIMEOUT
+
+
 def main() -> None:
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"Read-only P&L service: http://{HOST}:{PORT}/api (Ctrl+C to stop)")
+    server = PnLHTTPServer((HOST, PORT), Handler)
+    print(f"Read-only P&L service: http://{HOST}:{PORT}/api (Ctrl+C to stop)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

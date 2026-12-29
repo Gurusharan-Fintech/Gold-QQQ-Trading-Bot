@@ -28,3 +28,6 @@ video/
 *.jpg
 *.jpeg
 dashboard/assets/_index_inline_*.js
+
+# Local assistant skills and memory
+.workbuddy-ai/

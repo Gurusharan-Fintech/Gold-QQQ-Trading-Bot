@@ -73,7 +73,7 @@ def navigation(current: str) -> str:
         '<aside class="rail">'
         '<a class="rail-brand" href="'
         + ("index.html" if current == "index" else "../index.html")
-        + '"><strong>SWITCHBACK</strong></a>'
+        + '"><strong>Gold / QQQ Trading Bot</strong></a>'
         '<nav class="rail-nav" aria-label="Dashboard sections">'
         + "".join(links)
         + "</nav>"
@@ -102,6 +102,16 @@ def live_snapshot_markup() -> str:
             payload = json.loads(LIVE_SNAPSHOT.read_text(encoding="utf-8"))
         except Exception:
             pass
+    # The plain-text translation below maps market_on_open to "buy at the next
+    # open" for every row. Make queued sell rows side-aware first so a queued
+    # sell never claims to be a buy in any embedded snapshot.
+    for row in payload.get("trades", []):
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("type") or "").strip().lower()
+        side = str(row.get("side") or "buy").strip().lower()
+        if kind in {"market_on_open", "buy at the next open", "queued_for_next_open"}:
+            row["type"] = f"{side} at the next open"
     text = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
     return f'<script id="live-snapshot" type="application/json">{text}</script>'
 

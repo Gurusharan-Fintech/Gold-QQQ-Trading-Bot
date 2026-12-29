@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -34,6 +35,50 @@ def status_text(value) -> str:
     return text[:1].upper() + text[1:] if text else ""
 
 
+def is_filled(row: dict) -> bool:
+    return str(row.get("status") or "").strip().lower() == "filled"
+
+
+def trade_type_text(row: dict) -> str:
+    side = str(row.get("side") or "buy").strip().lower()
+    kind = str(row.get("type") or "market_on_open").strip().lower()
+    if "market_on_open" in kind or "queued_for_next_open" in kind or "at the next open" in kind:
+        return f"{side} at the next open"
+    return status_text(kind)
+
+
+def realized_cell(row: dict) -> str:
+    value = row.get("realized_pnl")
+    if value is None:
+        return '<td class="num">not filled</td>' if not is_filled(row) else '<td class="num"></td>'
+    return f'<td class="num {sign(value)}">{esc(money(value))}</td>'
+
+
+def fix_embedded_trade_types(document: str) -> str:
+    """Correct cached queued sell type text embedded by the shared shell."""
+    match = re.search(
+        r'(<script id="live-snapshot" type="application/json">)(.*?)(</script>)',
+        document, re.DOTALL,
+    )
+    if not match:
+        return document
+    try:
+        embedded = json.loads(match.group(2))
+    except (ValueError, TypeError):
+        return document
+    changed = False
+    for row in embedded.get("trades", []):
+        if str(row.get("side") or "").strip().lower() == "sell" and not is_filled(row):
+            corrected = trade_type_text(row)
+            if row.get("type") != corrected:
+                row["type"] = corrected
+                changed = True
+    if not changed:
+        return document
+    text = json.dumps(embedded, separators=(",", ":")).replace("</", "<\\/")
+    return document[:match.start(2)] + text + document[match.end(2):]
+
+
 def main() -> None:
     payload = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     account = payload.get("account", {})
@@ -45,16 +90,17 @@ def main() -> None:
     pnl = float(summary.get("pnl_vs_start", 0.0))
     daily_change = float(summary.get("daily_change", 0.0))
 
+    filled_trades = [row for row in trades if is_filled(row)]
     trade_rows = "".join(
         "<tr>"
         f'<td>{esc(row["date"])}</td><td class="ticker">{esc(row["ticker"])}</td>'
         f'<td>{esc(row["side"])}</td><td class="num">{row["shares"]}</td>'
         f'<td class="num">{esc(row["price"] if row["price"] is not None else "—")}</td>'
         f'<td>{esc(status_text(row["status"]))}</td>'
-        f'<td class="num {sign(row.get("realized_pnl"))}">{esc(money(row.get("realized_pnl")))}</td>'
+        f'{realized_cell(row)}'
         "</tr>"
-        for row in sorted(trades, key=lambda item: (item["date"], item["ticker"], item["id"]))
-    ) or '<tr><td colspan="7">No trades recorded</td></tr>'
+        for row in sorted(filled_trades, key=lambda item: (item["date"], item["ticker"], item["id"]))
+    ) or '<tr><td colspan="7">No filled trades recorded</td></tr>'
 
     daily_rows = "".join(
         f'<tr><td>{esc(row["date"])}</td>'
@@ -72,6 +118,7 @@ def main() -> None:
         for row in positions
     ) or '<tr><td colspan="6">No open positions</td></tr>'
 
+    generated_at = str(payload.get("generated_at") or "unknown")
     document = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -84,6 +131,7 @@ def main() -> None:
   <div><h1>Trading desk</h1>
   <p>Read-only paper account activity, open risk, and profit and loss.</p></div>
   <span id="live-status" class="live-status delayed">DELAYED</span>
+  <div id="live-updated" class="status-label">Last updated: {esc(generated_at)} (cached snapshot)</div>
 </div>
 
 <section class="section reveal">
@@ -136,7 +184,7 @@ def main() -> None:
 </body>
 </html>
 """
-    document = dashboard_shell.apply(document, "trades")
+    document = fix_embedded_trade_types(dashboard_shell.apply(document, "trades"))
     OUTPUT.write_text(document, encoding="utf-8")
     print(f"trading desk: {OUTPUT}; equity ${equity:,.2f}; positions {len(positions)}")
 

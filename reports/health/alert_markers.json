@@ -1,0 +1,15 @@
+{
+  "sent": {
+    "2026-12-29:76e669ce5c4adf10": {
+      "date": "2026-12-29",
+      "fingerprint": "76e669ce5c4adf10",
+      "sent_at": "2026-12-29T13:01:35.042219-05:00",
+      "failed_checks": [
+        "dashboard_snapshot",
+        "evening_run",
+        "tick_task"
+      ],
+      "report": "reports/health/daily_2026-12-29.json"
+    }
+  }
+}

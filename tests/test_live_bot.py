@@ -864,22 +864,266 @@ def duplicate_stop_id_check() -> dict:
     }
 
 
+def first_run_buffer_check() -> dict:
+    """Dry first-run sizing must apply the 5% buffer and survive a gap-up fill."""
+    date = pd.Timestamp("2026-11-19")
+    frames = {"close": pd.DataFrame({"GLD": [322.87]}, index=[date])}
+    targets = {"core_target": "GLD", "sleeves": []}
+    snapshot = {
+        "equity": 100000.0, "cash": 100000.0, "buying_power": 100000.0,
+        "borrowing_allowed": False, "positions": {},
+    }
+    state = {
+        "holdings": {}, "placed_order_ids": [],
+        "first_run_complete": False, "queued_orders": [],
+    }
+    limits = {"baseline_stale": False}
+    orders = lb.desired_orders(targets, frames, snapshot, state, "2026-11-19", limits=limits)
+    buys = [order for order in orders if order["side"] == "buy"]
+    qty = sum(int(order["qty"]) for order in buys)
+    sizing_cap = 0.95 * 100000.0
+    max_buy_notional = max(
+        (int(order["qty"]) * float(order["ref_price"]) for order in buys), default=0.0
+    )
+    gap_up_notional = qty * 337.98
+    return {
+        "orders": [(o["ticker"], o["qty"], o["ref_price"]) for o in buys],
+        "qty": qty,
+        "sizing_cap": sizing_cap,
+        "limits_sizing_cap": limits.get("sizing_cap"),
+        "max_buy_notional": round(max_buy_notional, 2),
+        "gap_up_notional": round(gap_up_notional, 2),
+        "buffer": S.LIVE_SIZING_BUFFER,
+        "pass": bool(
+            buys
+            and qty <= 294
+            and max_buy_notional <= sizing_cap + 0.01
+            and gap_up_notional <= 100000.01
+            and abs(float(limits.get("sizing_cap", 0)) - sizing_cap) <= 0.01
+        ),
+    }
+
+
+def stale_baseline_blocks_sleeves_check() -> dict:
+    """A stale equity baseline must fail closed on new sleeve buys."""
+    as_of = "2026-11-25"
+    state = {
+        "last_equity": 100000.0,
+        "last_equity_date": "2026-10-01",
+        "equity_high_water": 100000.0,
+    }
+    snapshot = {
+        "equity": 96400.0, "cash": 96400.0, "buying_power": 96400.0,
+        "borrowing_allowed": False, "positions": {},
+    }
+    limits = lb.read_limits(state, snapshot, as_of, "dry")
+    sleeve_order = {
+        "id": "lv-stale-sleeve", "date": as_of, "ticker": "USO",
+        "side": "buy", "qty": 10, "sleeve": "dip_buy_USO", "is_sleeve": True,
+        "type": "market_on_open", "stop_pct": 0.08, "cancel_stop_before": False,
+        "ref_price": 100.0,
+    }
+    core_order = {
+        **sleeve_order, "id": "lv-stale-core", "ticker": "GLD",
+        "sleeve": "core", "is_sleeve": False, "stop_pct": None,
+    }
+    clean_state = {"holdings": {}, "placed_order_ids": []}
+    sleeve_risk = lb.risk_checks([sleeve_order], snapshot, clean_state, limits=limits)
+    core_risk = lb.risk_checks([core_order], snapshot, clean_state, limits=limits)
+    return {
+        "baseline_stale": limits.get("baseline_stale"),
+        "baseline_warning": bool(limits.get("baseline_warning")),
+        "sleeve_problems": sleeve_risk["problems"],
+        "core_risk_pass": core_risk["pass"],
+        "pass": bool(
+            limits.get("baseline_stale") is True
+            and limits.get("baseline_warning")
+            and not sleeve_risk["pass"]
+            and "new sleeve buy while sleeve trading is limited" in sleeve_risk["problems"]
+            and core_risk["pass"]
+        ),
+    }
+
+
+def qqq_core_sleeve_split_check() -> dict:
+    """QQQ core and QQQ dip_buy stay separate with a sleeve-only stop."""
+    date = pd.Timestamp("2026-11-19")
+    frames = {"close": pd.DataFrame({"QQQ": [100.0]}, index=[date])}
+    targets = {
+        "core_target": "QQQ",
+        "sleeves": [{
+            "ticker": "QQQ", "idea": "dip_buy", "state": "long",
+            "size": 0.2, "stop_pct": 0.08,
+        }],
+    }
+    snapshot = {
+        "equity": 100000.0, "cash": 100000.0, "buying_power": 100000.0,
+        "borrowing_allowed": False, "positions": {},
+    }
+    state = {"holdings": {}, "placed_order_ids": []}
+    orders = lb.desired_orders(targets, frames, snapshot, state, "2026-11-19")
+    qqq_buys = [o for o in orders if o["ticker"] == "QQQ" and o["side"] == "buy"]
+    core = next((o for o in qqq_buys if o["sleeve"] == "core"), None)
+    sleeve = next((o for o in qqq_buys if o["is_sleeve"]), None)
+    risk = lb.risk_checks(orders, snapshot, state)
+    holder = None
+    morning = {}
+    if core and sleeve:
+        filled = [
+            fake_filled_order(
+                "broker-qqq-core", core["id"], "QQQ", 100.0,
+                qty=core["qty"], filled_date="2026-11-19",
+            ),
+            fake_filled_order(
+                "broker-qqq-sleeve", sleeve["id"], "QQQ", 100.0,
+                qty=sleeve["qty"], filled_date="2026-11-19",
+            ),
+        ]
+        holder = morning_fake_client(filled, positions={"QQQ": core["qty"] + sleeve["qty"]})
+        morning = lb.morning_run(
+            "real", "2026-11-19", state=morning_state([dict(core), dict(sleeve)]),
+            trading_client=holder["client"],
+        )
+    submitted = holder["client"].submitted if holder is not None else []
+    stop_qtys = [getattr(item, "qty", None) for item in submitted]
+    stop_prices = [float(getattr(item, "stop_price", 0) or 0) for item in submitted]
+    return {
+        "orders": [(o["sleeve"], o["qty"], o["stop_pct"], o["is_sleeve"]) for o in qqq_buys],
+        "risk_pass": risk["pass"],
+        "fills": len(morning.get("fills", [])),
+        "stops": len(morning.get("placed_stops", [])),
+        "stop_qtys": stop_qtys,
+        "stop_prices": stop_prices,
+        "pass": bool(
+            len(qqq_buys) == 2
+            and core and sleeve
+            and core["id"] != sleeve["id"]
+            and core["stop_pct"] is None
+            and sleeve["stop_pct"] == 0.08
+            and risk["pass"]
+            and len(morning.get("fills", [])) == 2
+            and len(morning.get("placed_stops", [])) == 1
+            and len(submitted) == 1
+            and float(stop_qtys[0]) == float(sleeve["qty"])
+            and stop_prices == [92.0]
+        ),
+    }
+
+
+def paper_parsing_check() -> dict:
+    """ALPACA_PAPER parsing treats only explicit true values as paper enabled."""
+    values = {
+        "false": lb.is_paper_enabled("false"),
+        "true": lb.is_paper_enabled("true"),
+        "none": lb.is_paper_enabled(None),
+        "0": lb.is_paper_enabled("0"),
+        "TRUE": lb.is_paper_enabled("TRUE"),
+    }
+    return {
+        "values": values,
+        "pass": values == {
+            "false": False, "true": True, "none": True, "0": False, "TRUE": True,
+        },
+    }
+
+
+def watchdog_http_check() -> dict:
+    """The watchdog health check verifies a real, fresh HTTP /api response."""
+    try:
+        import live_pnl_watchdog as watchdog
+
+        healthy, reason, latency = watchdog.health_check()
+        return {
+            "healthy": healthy, "reason": reason, "latency": latency,
+            "pass": healthy is True,
+        }
+    except Exception as exc:
+        return {
+            "healthy": False, "error": f"{type(exc).__name__}: {str(exc)[:120]}",
+            "pass": False,
+        }
+
+
+def dashboard_freshness_check() -> dict:
+    """Cached dashboard snapshots never claim LIVE and embed the current snapshot."""
+    js = (ROOT / "dashboard" / "assets" / "dashboard.js").read_text(encoding="utf-8")
+    index = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
+    generated_at = lb.load_json(ROOT / "results" / "live_snapshot.json").get("generated_at")
+    apply_state = (
+        js.split("function applyState", 1)[1].split("function paint", 1)[0]
+        if "function applyState" in js else ""
+    )
+    cached = re.search(r"mode === 'cached'\)\s*\{([^}]*)\}", apply_state)
+    cached_body = cached.group(1) if cached else ""
+    has_age_cap = "MAX_PAYLOAD_AGE_MS" in js
+    fresh_requires_api = "mode === 'api' && isFreshPayload(payload, now)" in apply_state
+    cached_no_live = bool(cached_body) and "LIVE" not in cached_body and "SNAPSHOT" in cached_body
+    embedded = bool(generated_at) and generated_at in index
+    return {
+        "max_payload_age_ms": has_age_cap,
+        "fresh_requires_api": fresh_requires_api,
+        "cached_branch_no_live": cached_no_live,
+        "index_embeds_generated_at": embedded,
+        "pass": bool(has_age_cap and fresh_requires_api and cached_no_live and embedded),
+    }
+
+
+def daily_health_check_module_check() -> dict:
+    """The daily health module compiles and .env.example declares the five keys."""
+    import py_compile
+
+    py_compile.compile(str(ROOT / "src" / "daily_health_check.py"), doraise=True)
+    import daily_health_check  # noqa: F401
+
+    example = ROOT / ".env.example"
+    required = [
+        "ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER",
+        "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+    ]
+    names = set()
+    if example.exists():
+        for line in example.read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                names.add(line.split("=", 1)[0].strip())
+    present = {key: key in names for key in required}
+    return {
+        "compiled": True,
+        "imported": True,
+        "env_example_exists": example.exists(),
+        "required_keys_present": present,
+        "pass": example.exists() and all(present.values()),
+    }
+
+
 def live_endpoint_check() -> dict:
     """The local endpoint returns the broker's current position and equity."""
     import urllib.request
-    payload = json.load(urllib.request.urlopen("http://127.0.0.1:8765/api", timeout=30))
-    broker = lb.broker_snapshot(lb.client())
+
+    try:
+        payload = json.load(urllib.request.urlopen("http://127.0.0.1:8765/api", timeout=30))
+        broker = lb.broker_snapshot(lb.client())
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": f"{type(exc).__name__}: {str(exc)[:120]}",
+            "pass": False,
+        }
     positions = {item["symbol"]: item["qty"] for item in payload.get("positions", [])}
+    endpoint_equity = float(payload["account"]["equity"])
+    broker_equity = float(broker["equity"])
+    equity_gap = abs(endpoint_equity - broker_equity)
     return {
         "ok": payload.get("ok"),
         "positions": positions,
-        "endpoint_equity": payload["account"]["equity"],
-        "broker_equity": broker["equity"],
+        "broker_positions": broker["positions"],
+        "endpoint_equity": endpoint_equity,
+        "broker_equity": broker_equity,
+        "equity_gap": round(equity_gap, 2),
         "open_orders": len(payload.get("open_orders", [])),
         "pass": bool(
             payload.get("ok")
-            and positions.get("GLD") == 295
-            and abs(float(payload["account"]["equity"]) - float(broker["equity"])) <= 500.0
+            and positions == broker["positions"]
+            and equity_gap <= 25.0
             and not payload.get("open_orders")
         ),
     }
@@ -928,6 +1172,13 @@ def main() -> None:
     aborted_log = aborted_log_check()
     duplicate_stop = duplicate_stop_id_check()
     endpoint = live_endpoint_check()
+    first_run_buffer = first_run_buffer_check()
+    stale_baseline = stale_baseline_blocks_sleeves_check()
+    qqq_split = qqq_core_sleeve_split_check()
+    paper_parsing = paper_parsing_check()
+    watchdog_http = watchdog_http_check()
+    dashboard_freshness = dashboard_freshness_check()
+    daily_health_module = daily_health_check_module_check()
 
     checks = [
         ("signal_parity_60d", parity["pass"], f"{parity['days']} days, mismatches={parity['mismatches']}"),
@@ -955,6 +1206,13 @@ def main() -> None:
         ("aborted_runs_write_log", aborted_log["pass"], json.dumps(aborted_log)),
         ("duplicate_stop_ids_rejected", duplicate_stop["pass"], json.dumps(duplicate_stop)),
         ("live_endpoint_current_broker", endpoint["pass"], json.dumps(endpoint)),
+        ("first_run_buffer", first_run_buffer["pass"], json.dumps(first_run_buffer)),
+        ("stale_baseline_blocks_sleeves", stale_baseline["pass"], json.dumps(stale_baseline)),
+        ("qqq_core_sleeve_split", qqq_split["pass"], json.dumps(qqq_split)),
+        ("paper_parsing", paper_parsing["pass"], json.dumps(paper_parsing)),
+        ("watchdog_http", watchdog_http["pass"], json.dumps(watchdog_http)),
+        ("dashboard_freshness", dashboard_freshness["pass"], json.dumps(dashboard_freshness)),
+        ("daily_health_check_module", daily_health_module["pass"], json.dumps(daily_health_module)),
     ]
 
     test_order_result = {
@@ -965,7 +1223,7 @@ def main() -> None:
     checks.append(
         (
             "paper_order_place_cancel",
-            True,
+            "SKIPPED" if test_order_result["skipped"] else False,
             json.dumps(test_order_result),
         )
     )
@@ -990,7 +1248,7 @@ def main() -> None:
     rows = [
         {
             "check": name,
-            "status": "PASS" if ok else "FAIL",
+            "status": "PASS" if ok is True else ("SKIPPED" if ok == "SKIPPED" else "FAIL"),
             "detail": detail,
         }
         for name, ok, detail in checks
@@ -998,6 +1256,8 @@ def main() -> None:
     pd.DataFrame(rows).to_csv(REPORT, index=False)
     for row in rows:
         print(row["check"], row["status"], row["detail"][:200])
+    counts = {status: sum(row["status"] == status for row in rows) for status in ("PASS", "SKIPPED", "FAIL")}
+    print(f"checks: {len(rows)} total, " + ", ".join(f"{k}={v}" for k, v in counts.items()))
     print(f"test order: {json.dumps(test_order_result)}")
     print(f"next-open orders: {len(next_day['queued_orders'])}")
     lb.send_alert = original_send_alert

@@ -1,9 +1,9 @@
-ClaudeTradingBotTick - Windows Task Scheduler reference
+Gold-QQQ-Trading-Bot-Tick - Windows Task Scheduler reference
 ========================================================
 
 Exact command used (run from any PowerShell window):
 
-schtasks.exe /Create /TN "ClaudeTradingBotTick" /XML "C:\Users\gurus\OneDrive\Documents\HKUST\Trading Bot\config\claude_trading_bot_tick.xml" /F
+schtasks.exe /Create /TN "Gold-QQQ-Trading-Bot-Tick" /XML "C:\Users\gurus\OneDrive\Documents\HKUST\Trading Bot\config\gold_qqq_trading_bot_tick.xml" /F
 
 The XML starts the task at 19:00 local time and repeats every 30 minutes.
 Its action is:
@@ -19,7 +19,7 @@ wall-clock time; the half-hour cadence covers all New York windows.
 Equivalent GUI steps:
 1. Open Task Scheduler (taskschd.msc).
 2. Choose Create Task, not Basic Task.
-3. General tab: name it ClaudeTradingBotTick. Select "Run only when user is logged on".
+3. General tab: name it Gold-QQQ-Trading-Bot-Tick. Select "Run only when user is logged on".
 4. Triggers tab: New. Begin the task On a schedule. Set Start to 19:00 local,
    repeat task every 30 minutes, for duration Indefinite. Enabled.
 5. Actions tab: New. Action Start a program.
