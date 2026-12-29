@@ -1,0 +1,246 @@
+{
+  "account": {
+    "equity": 96166.14,
+    "cash": 5572.05,
+    "buying_power": 101738.19
+  },
+  "daily_pnl": [
+    {
+      "date": "2026-11-27",
+      "pnl": -68.88
+    },
+    {
+      "date": "2026-12-02",
+      "pnl": -62.4
+    }
+  ],
+  "error": null,
+  "generated_at": "2026-12-29T18:56:27.710032+00:00",
+  "market_open": true,
+  "ok": true,
+  "open_orders": [],
+  "portfolio_history": [
+    {
+      "date": "2026-11-18",
+      "value": 100000.0
+    },
+    {
+      "date": "2026-11-19",
+      "value": 100000.0
+    },
+    {
+      "date": "2026-11-20",
+      "value": 100000.0
+    },
+    {
+      "date": "2026-11-23",
+      "value": 98467.35
+    },
+    {
+      "date": "2026-11-24",
+      "value": 96128.22
+    },
+    {
+      "date": "2026-11-25",
+      "value": 96746.22
+    },
+    {
+      "date": "2026-11-27",
+      "value": 98874.9
+    },
+    {
+      "date": "2026-11-30",
+      "value": 98211.15
+    },
+    {
+      "date": "2026-12-01",
+      "value": 97759.8
+    },
+    {
+      "date": "2026-12-02",
+      "value": 99151.44
+    },
+    {
+      "date": "2026-12-03",
+      "value": 101218.83
+    },
+    {
+      "date": "2026-12-04",
+      "value": 102359.94
+    },
+    {
+      "date": "2026-12-07",
+      "value": 102212.07
+    },
+    {
+      "date": "2026-12-08",
+      "value": 101718.24
+    },
+    {
+      "date": "2026-12-09",
+      "value": 103978.14
+    },
+    {
+      "date": "2026-12-10",
+      "value": 99913.11
+    },
+    {
+      "date": "2026-12-11",
+      "value": 100652.46
+    },
+    {
+      "date": "2026-12-14",
+      "value": 99137.49
+    },
+    {
+      "date": "2026-12-15",
+      "value": 100189.32
+    },
+    {
+      "date": "2026-12-16",
+      "value": 99062.16
+    },
+    {
+      "date": "2026-12-17",
+      "value": 100206.06
+    },
+    {
+      "date": "2026-12-18",
+      "value": 98755.26
+    },
+    {
+      "date": "2026-12-21",
+      "value": 98001.96
+    },
+    {
+      "date": "2026-12-22",
+      "value": 97552.77
+    },
+    {
+      "date": "2026-12-23",
+      "value": 98007.54
+    },
+    {
+      "date": "2026-12-24",
+      "value": 98322.81
+    },
+    {
+      "date": "2026-12-28",
+      "value": 97368.63
+    },
+    {
+      "date": "2026-12-29",
+      "value": 96166.14
+    }
+  ],
+  "positions": [
+    {
+      "symbol": "GLD",
+      "qty": 279,
+      "avg_entry_price": 337.98,
+      "bid": 324.71,
+      "last": 324.71,
+      "price": 324.71,
+      "unrealized_pnl": -3702.33
+    }
+  ],
+  "starting_balance": 100000.0,
+  "summary": {
+    "realized_pnl": -131.28,
+    "unrealized_pnl": -3702.33,
+    "pnl_vs_start": -3833.86,
+    "daily_change": -1213.65,
+    "daily_baseline_date": "2026-12-28",
+    "daily_baseline_equity": 97379.79
+  },
+  "tracked_positions": [
+    {
+      "ticker": "GLD",
+      "qty": 279
+    }
+  ],
+  "trades": [
+    {
+      "id": "lv-c84b7b43f12125ace0c0c536",
+      "client_order_id": "lv-c84b7b43f12125ace0c0c536",
+      "date": "2026-11-20",
+      "ticker": "GLD",
+      "side": "buy",
+      "shares": 309,
+      "price": null,
+      "source": "bot_log",
+      "status": "queued_for_next_open",
+      "type": "market_on_open",
+      "realized_pnl": null
+    },
+    {
+      "id": "8ce7bb19-3317-4210-a2b2-5e8797a90aa9",
+      "client_order_id": "lv-c84b7b43f12125ace0c0c536",
+      "date": "2026-11-23",
+      "ticker": "GLD",
+      "side": "buy",
+      "shares": 309,
+      "price": 337.98,
+      "source": "alpaca_fill",
+      "status": "filled",
+      "type": "market_on_open",
+      "broker_type": "market",
+      "realized_pnl": null
+    },
+    {
+      "id": "lv-9219fe0ff533fca57b1e2fca",
+      "client_order_id": "lv-9219fe0ff533fca57b1e2fca",
+      "date": "2026-11-25",
+      "ticker": "GLD",
+      "side": "sell",
+      "shares": 14,
+      "price": null,
+      "source": "bot_log",
+      "status": "queued_for_next_open",
+      "type": "market_on_open",
+      "realized_pnl": null
+    },
+    {
+      "id": "1de4d663-4467-40e0-85a3-18f3a4f1d7d1",
+      "client_order_id": "lv-9219fe0ff533fca57b1e2fca",
+      "date": "2026-11-27",
+      "ticker": "GLD",
+      "side": "sell",
+      "shares": 14,
+      "price": 333.06,
+      "source": "alpaca_fill",
+      "status": "filled",
+      "type": "market_on_open",
+      "broker_type": "market",
+      "realized_pnl": -68.88
+    },
+    {
+      "id": "lv-646d81f9d523607ce4c32eea",
+      "client_order_id": "lv-646d81f9d523607ce4c32eea",
+      "date": "2026-12-01",
+      "ticker": "GLD",
+      "side": "sell",
+      "shares": 16,
+      "price": null,
+      "source": "bot_log",
+      "status": "queued_for_next_open",
+      "type": "market_on_open",
+      "realized_pnl": null
+    },
+    {
+      "id": "5f5f39e1-c498-45df-bce6-6e1aa618abc7",
+      "client_order_id": "lv-646d81f9d523607ce4c32eea",
+      "date": "2026-12-02",
+      "ticker": "GLD",
+      "side": "sell",
+      "shares": 16,
+      "price": 334.08,
+      "source": "alpaca_fill",
+      "status": "filled",
+      "type": "market_on_open",
+      "broker_type": "market",
+      "realized_pnl": -62.4
+    }
+  ],
+  "warnings": []
+}
