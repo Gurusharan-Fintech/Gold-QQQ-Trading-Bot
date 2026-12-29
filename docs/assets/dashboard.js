@@ -4,8 +4,8 @@
   'use strict';
   document.documentElement.classList.add('js');
 
-  var API = 'https://raw.githack.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/live-data/live_data.json';
-  var API_FALLBACK = 'https://raw.githubusercontent.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/live-data/live_data.json';
+  var API = 'https://wbapp-m294eapg4a8abwuxxaqrfi.app.workbuddy.cc/api?sharecode=LUMMTXECOB';
+  var API_FALLBACK = 'https://raw.githack.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/live-data/live_data.json';
   var MAX_PAYLOAD_AGE_MS = 120000;
   var lastFreshPayload = null;
   var HOLIDAYS = new Set([
