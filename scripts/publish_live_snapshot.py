@@ -1,14 +1,18 @@
-"""Publish the local read-only P&L feed to the public dashboard repository.
+"""Publish the local read-only P&L feed to the public live relay.
 
 Reads the local service at 127.0.0.1:8765/api (no credentials are read or
-written here) and updates docs/live_data.json in the public staging repo,
-then commits and pushes to main. Read-only with respect to the broker.
+written here) and pushes the sanitized JSON to a public push topic. The
+public dashboard proxy listens on that topic and serves it with no-store.
+Read-only with respect to the broker.
+
+Usage: python publish_public_snapshot.py [--once] [--interval 5]
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import subprocess
+import os
 import sys
 import time
 import urllib.request
@@ -16,10 +20,11 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGE = Path(r"C:\Users\gurus\WorkBuddy AI\2026-11-19-16-05-00\github_repo_staging")
-OUT = STAGE / "docs" / "live_data.json"
 LOG = ROOT / "logs" / "public_snapshot_publisher.log"
+LOCK = ROOT / "logs" / "public_snapshot_publisher.lock"
 API = "http://127.0.0.1:8765/api"
+TOPIC = "gold-qqq-live-f4f3bd316520cb8887a76fc0"
+RELAY = f"https://ntfy.sh/{TOPIC}"
 PUBLIC_KEYS = [
     "account", "daily_pnl", "error", "generated_at", "market_open", "ok",
     "open_orders", "portfolio_history", "positions", "starting_balance",
@@ -38,51 +43,80 @@ def log(message: str) -> None:
         except OSError:
             lines = []
     lines.append(f"{stamp} {message}")
-    LOG.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(STAGE), *args],
-        capture_output=True,
-        text=True,
-        timeout=90,
-    )
-
-
-def main() -> int:
     try:
-        with urllib.request.urlopen(API, timeout=40) as response:
+        LOG.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def publish_once() -> bool:
+    try:
+        with urllib.request.urlopen(API, timeout=20) as response:
             payload = json.load(response)
     except Exception as exc:
         log(f"publish failed: {type(exc).__name__}: {str(exc)[:160]}")
-        return 1
+        return False
     if not payload.get("ok"):
         log("publish skipped: local payload ok is false")
-        return 1
+        return False
     public = {key: payload[key] for key in PUBLIC_KEYS if key in payload}
-    text = json.dumps(public, indent=2) + "\n"
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(text, encoding="utf-8")
-    added = git("add", "docs/live_data.json")
-    if added.returncode != 0:
-        log(f"git add failed: {added.stderr[:160]}")
-        return 1
-    if git("diff", "--cached", "--quiet").returncode == 0:
-        log("published snapshot (no change)")
+    body = json.dumps(public, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(
+        RELAY, data=body, method="POST",
+        headers={"Content-Type": "text/plain; charset=utf-8", "Cache": "no"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            response.read()
+    except Exception as exc:
+        log(f"relay failed: {type(exc).__name__}: {str(exc)[:160]}")
+        return False
+    log(f"published snapshot {public.get('generated_at')}")
+    return True
+
+
+def already_running() -> bool:
+    if not LOCK.exists():
+        return False
+    try:
+        pid = int(LOCK.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--interval", type=int, default=5)
+    args = parser.parse_args()
+    if already_running():
+        log("publisher already running; exiting")
         return 0
-    commit = git("commit", "-m", "Update live snapshot")
-    if commit.returncode != 0:
-        log(f"git commit failed: {commit.stderr[:160]}")
-        return 1
-    for attempt in range(2):
-        push = git("push", "origin", "main")
-        if push.returncode == 0:
-            log(f"published snapshot {public.get('generated_at')}")
-            return 0
-        git("pull", "--rebase", "--autostash", "origin", "main")
-    log(f"git push failed: {push.stderr[:160]}")
-    return 1
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    LOCK.write_text(str(os.getpid()), encoding="utf-8")
+    try:
+        if args.once:
+            return 0 if publish_once() else 1
+        log("public snapshot publisher started")
+        while True:
+            try:
+                publish_once()
+            except Exception as exc:
+                log(f"publish loop error: {type(exc).__name__}: {str(exc)[:160]}")
+            time.sleep(max(3, args.interval))
+    finally:
+        if args.once:
+            try:
+                LOCK.unlink()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

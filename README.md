@@ -103,9 +103,18 @@ position. Pages poll every 10 seconds. Trading Desk polls every 5 seconds
 while the New York market is open and every 10 seconds otherwise; pages use
 their embedded static snapshot when the service is absent.
 
-For the public read-only dashboard, a GitHub Action refreshes
-`docs/live_data.json` from the Alpaca paper account every five minutes. The
-browser never receives broker credentials and cannot place or cancel orders.
+## Public live demo
+
+The public dashboard is at
+https://wbapp-xslqsvtgunxbngwmfzmb3a.apps.workbuddy.host/?sharecode=D5TKTKDH6Y
+
+`src/publish_public_snapshot.py` reads the local read-only service at
+`http://127.0.0.1:8765/api` every 5 seconds and pushes the sanitized JSON to a
+public live relay. The public dashboard polls a small read-only proxy that
+serves the latest payload with no-store headers, so the page refreshes within
+seconds. The browser never receives broker credentials and cannot place or
+cancel orders. The scheduled task `Gold-QQQ-Trading-Bot-Publisher` starts this
+publisher at logon.
 
 The 30-minute live bot tick also runs in GitHub Actions. It checks New York
 time and only runs the evening or morning routine when the configured window
@@ -123,15 +132,17 @@ is open. This replaces the local terminal task.
 
 ## Windows scheduled tasks
 
-Two Windows tasks make up the scheduler setup:
+Five Windows tasks make up the scheduler setup:
 
 | Task | Trigger | Purpose |
 |---|---|---|
 | `Gold-QQQ-Trading-Bot-Tick` | Every 30 minutes | Runs `src/tick.py --real` from the project root. It checks the New York time, runs the evening or morning routine when due, and sends missed-run alerts. |
 | `Gold-QQQ-Trading-Bot-PnL` | At logon for the current Windows user | Runs `src/live_pnl_watchdog.py` with `pythonw.exe`. The watchdog starts the read-only service only when no process is listening. |
 | `Gold-QQQ-Trading-Bot-PnL-Watchdog` | Every 5 minutes | Repeats the no-console endpoint check and starts a missing service without creating a duplicate listener. |
+| `Gold-QQQ-Trading-Bot-Health` | Daily at 08:00 local | Runs `src/daily_health_check.py --send` and alerts Telegram when a health check fails. |
+| `Gold-QQQ-Trading-Bot-Publisher` | At logon for the current Windows user | Runs `src/publish_public_snapshot.py` and pushes the sanitized live snapshot to the public live relay every 5 seconds. |
 
-All three tasks run as `gurus`. The P&L server must stay running for the live
+All five tasks run as `gurus`. The P&L server must stay running for the live
 Trading Desk view to poll `http://127.0.0.1:8765/api`. It reads broker data
 only. Keep its terminal or task process running; stop it with Ctrl+C when it
 was launched manually. The tick task is unchanged by the P&L setup.
