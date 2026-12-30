@@ -1,18 +1,18 @@
 {
   "ok": true,
-  "generated_at": "2026-12-29T19:57:08.543197+00:00",
+  "generated_at": "2026-12-30T01:15:17.912625+00:00",
   "market_open": false,
   "starting_balance": 100000.0,
   "account": {
-    "equity": 96068.49,
+    "equity": 95984.79,
     "cash": 5572.05,
-    "buying_power": 101640.54
+    "buying_power": 100907.13
   },
   "summary": {
     "realized_pnl": -131.28,
-    "unrealized_pnl": -3799.98,
-    "pnl_vs_start": -3931.51,
-    "daily_change": -1311.3,
+    "unrealized_pnl": -3883.68,
+    "pnl_vs_start": -4015.21,
+    "daily_change": -1395.0,
     "daily_baseline_date": "2026-12-28",
     "daily_baseline_equity": 97379.79
   },
@@ -21,13 +21,26 @@
       "symbol": "GLD",
       "qty": 279,
       "avg_entry_price": 337.98,
-      "bid": 324.36,
-      "last": 324.36,
-      "price": 324.36,
-      "unrealized_pnl": -3799.98
+      "bid": 324.06,
+      "last": 324.06,
+      "price": 324.06,
+      "unrealized_pnl": -3883.68
     }
   ],
-  "open_orders": [],
+  "open_orders": [
+    {
+      "id": "fd0f721e-5852-42aa-9a60-eb202a552d5f",
+      "client_order_id": "lv-ed97438b81c14f79b38ee923",
+      "date": "2026-12-30",
+      "ticker": "GLD",
+      "side": "buy",
+      "shares": 2,
+      "price": null,
+      "source": "alpaca_order",
+      "status": "accepted",
+      "realized_pnl": null
+    }
+  ],
   "trades": [
     {
       "id": "10ffb004-6534-4a52-b2da-f518c6e91371",
@@ -100,6 +113,18 @@
       "source": "alpaca_fill",
       "status": "filled",
       "realized_pnl": -62.4
+    },
+    {
+      "id": "fd0f721e-5852-42aa-9a60-eb202a552d5f",
+      "client_order_id": "lv-ed97438b81c14f79b38ee923",
+      "date": "2026-12-30",
+      "ticker": "GLD",
+      "side": "buy",
+      "shares": 2,
+      "price": null,
+      "source": "alpaca_order",
+      "status": "accepted",
+      "realized_pnl": null
     }
   ],
   "daily_pnl": [
@@ -219,7 +244,7 @@
     },
     {
       "date": "2026-12-29",
-      "value": 96068.49
+      "value": 95984.79
     }
   ],
   "tracked_positions": [
