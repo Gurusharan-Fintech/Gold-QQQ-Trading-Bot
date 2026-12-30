@@ -1,46 +1,33 @@
 {
   "ok": true,
-  "generated_at": "2026-12-30T08:00:25.895788+00:00",
+  "generated_at": "2026-12-30T15:58:04.459605+00:00",
   "market_open": false,
   "starting_balance": 100000.0,
   "account": {
-    "equity": 96548.37,
-    "cash": 5572.05,
-    "buying_power": 101467.91
+    "equity": 95880.62,
+    "cash": 4923.73,
+    "buying_power": 100804.35
   },
   "summary": {
     "realized_pnl": -131.28,
-    "unrealized_pnl": -3320.1,
-    "pnl_vs_start": -3451.63,
-    "daily_change": 510.57,
+    "unrealized_pnl": -3987.85,
+    "pnl_vs_start": -4119.38,
+    "daily_change": -157.18,
     "daily_baseline_date": "2026-12-29",
     "daily_baseline_equity": 96037.8
   },
   "positions": [
     {
       "symbol": "GLD",
-      "qty": 279,
-      "avg_entry_price": 337.98,
-      "bid": 326.08,
-      "last": 326.08,
-      "price": 326.08,
-      "unrealized_pnl": -3320.1
+      "qty": 281,
+      "avg_entry_price": 337.8816,
+      "bid": 323.69,
+      "last": 323.69,
+      "price": 323.69,
+      "unrealized_pnl": -3987.85
     }
   ],
-  "open_orders": [
-    {
-      "id": "fd0f721e-5852-42aa-9a60-eb202a552d5f",
-      "client_order_id": "lv-ed97438b81c14f79b38ee923",
-      "date": "2026-12-30",
-      "ticker": "GLD",
-      "side": "buy",
-      "shares": 2,
-      "price": null,
-      "source": "alpaca_order",
-      "status": "accepted",
-      "realized_pnl": null
-    }
-  ],
+  "open_orders": [],
   "trades": [
     {
       "id": "10ffb004-6534-4a52-b2da-f518c6e91371",
@@ -121,9 +108,9 @@
       "ticker": "GLD",
       "side": "buy",
       "shares": 2,
-      "price": null,
-      "source": "alpaca_order",
-      "status": "accepted",
+      "price": 324.16,
+      "source": "alpaca_fill",
+      "status": "filled",
       "realized_pnl": null
     }
   ],
@@ -244,13 +231,17 @@
     },
     {
       "date": "2026-12-29",
-      "value": 96548.37
+      "value": 97368.63
+    },
+    {
+      "date": "2026-12-30",
+      "value": 95880.62
     }
   ],
   "tracked_positions": [
     {
       "ticker": "GLD",
-      "qty": 279
+      "qty": 281
     }
   ],
   "warnings": [],
