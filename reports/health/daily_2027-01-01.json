@@ -1,0 +1,73 @@
+{
+  "date": "2027-01-01",
+  "generated_at": "2027-01-01T05:47:00.739790-05:00",
+  "overall": "PASS",
+  "pass": true,
+  "failed_checks": [],
+  "checks": {
+    "tick_task": {
+      "pass": true,
+      "reason": "local tick task disabled and GitHub Actions tick is succeeding",
+      "values": {
+        "local_task_state": "Disabled",
+        "local_task_enabled": false,
+        "workflow_run_id": 53126994714,
+        "workflow_status": "completed",
+        "workflow_conclusion": "success",
+        "workflow_created_at": "2027-01-01T10:40:53Z",
+        "workflow_age_hours": 0.1
+      }
+    },
+    "evening_run": {
+      "pass": true,
+      "reason": "last successful evening run within one trading day",
+      "values": {
+        "state_last_evening_run_date": "2026-12-31",
+        "latest_successful_log_date": "2026-12-31",
+        "latest_successful_log": "live_evening_2026-12-31.log",
+        "cutoff_date": "2026-12-31",
+        "state_fresh": true,
+        "log_fresh": true
+      }
+    },
+    "pnl_endpoint": {
+      "pass": true,
+      "reason": "P&L endpoint fresh (4.5s old)",
+      "values": {
+        "ok": true,
+        "generated_at": "2027-01-01T10:47:05.268347+00:00",
+        "age_seconds": 4.5,
+        "max_age_seconds": 120
+      }
+    },
+    "state_vs_broker": {
+      "pass": true,
+      "reason": "state holdings match broker positions",
+      "values": {
+        "state_positions": {
+          "GLD": 281
+        },
+        "broker_positions": {
+          "GLD": 281
+        },
+        "mismatches": []
+      }
+    },
+    "dashboard_snapshot": {
+      "pass": true,
+      "reason": "dashboard snapshot fresh and embedded in index.html",
+      "values": {
+        "snapshot_generated_at": "2027-01-01T10:42:49.907309+00:00",
+        "snapshot_ny_date": "2027-01-01",
+        "cutoff_date": "2026-12-31",
+        "trading_days_stale": 0,
+        "index_contains_generated_at": true
+      }
+    }
+  },
+  "alert": {
+    "attempted": false,
+    "sent": false,
+    "reason": "dry-run"
+  }
+}

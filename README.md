@@ -136,7 +136,7 @@ Five Windows tasks make up the scheduler setup:
 
 | Task | Trigger | Purpose |
 |---|---|---|
-| `Gold-QQQ-Trading-Bot-Tick` | Every 30 minutes | Runs `src/tick.py --real` from the project root. It checks the New York time, runs the evening or morning routine when due, and sends missed-run alerts. |
+| `Gold-QQQ-Trading-Bot-Tick` | Disabled | Kept as a local reference only. The live tick now runs in GitHub Actions (`live-bot-tick.yml`) every 15 minutes, so no console window opens on this PC. |
 | `Gold-QQQ-Trading-Bot-PnL` | At logon for the current Windows user | Runs `src/live_pnl_watchdog.py` with `pythonw.exe`. The watchdog starts the read-only service only when no process is listening. |
 | `Gold-QQQ-Trading-Bot-PnL-Watchdog` | Every 5 minutes | Repeats the no-console endpoint check and starts a missing service without creating a duplicate listener. |
 | `Gold-QQQ-Trading-Bot-Health` | Daily at 08:00 local | Runs `src/daily_health_check.py --send` and alerts Telegram when a health check fails. |

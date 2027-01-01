@@ -18,19 +18,25 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "logs" / "public_snapshot_publisher.log"
 LOCK = ROOT / "logs" / "public_snapshot_publisher.lock"
 API = "http://127.0.0.1:8765/api"
-TOPIC = "gold-qqq-live-f4f3bd316520cb8887a76fc0"
-RELAY = f"https://ntfy.sh/{TOPIC}"
+RELAY = (
+    "https://wbapp-m294eapg4a8abwuxxaqrfi.app.workbuddy.cc/ingest"
+    "?sharecode=LUMMTXECOB&key=fadfb2505f40086120bd9296c5c9bdff"
+)
 PUBLIC_KEYS = [
     "account", "daily_pnl", "error", "generated_at", "market_open", "ok",
     "open_orders", "portfolio_history", "positions", "starting_balance",
     "summary", "tracked_positions", "trades", "warnings",
 ]
 MAX_LOG_LINES = 2000
+STATE_FILE = ROOT / "config" / "state.json"
+LOG_DIR = ROOT / "logs"
+RAW_BASE = "https://raw.githubusercontent.com/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/main"
 
 
 def log(message: str) -> None:
@@ -63,7 +69,7 @@ def publish_once() -> bool:
     body = json.dumps(public, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         RELAY, data=body, method="POST",
-        headers={"Content-Type": "text/plain; charset=utf-8", "Cache": "no"},
+        headers={"Content-Type": "application/json; charset=utf-8", "Cache": "no"},
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
@@ -74,6 +80,52 @@ def publish_once() -> bool:
     log(f"published snapshot {public.get('generated_at')}")
     return True
 
+
+
+def fetch_text(url: str, timeout: int = 15) -> str | None:
+    try:
+        request = urllib.request.Request(
+            f"{url}?t={int(time.time())}",
+            headers={"Cache-Control": "no-cache", "User-Agent": "gold-qqq-sync"},
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read().decode("utf-8")
+    except Exception:
+        return None
+
+
+def sync_from_repo() -> None:
+    """Mirror state and recent evening logs written by GitHub Actions."""
+    text = fetch_text(f"{RAW_BASE}/config/state.json")
+    if text:
+        try:
+            remote = json.loads(text)
+        except ValueError:
+            remote = None
+        if isinstance(remote, dict) and "holdings" in remote:
+            try:
+                local = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                local = None
+            if remote != local:
+                STATE_FILE.write_text(json.dumps(remote, indent=2) + "\n", encoding="utf-8")
+                log("synced state.json from repository")
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    for offset in (0, 1):
+        day = today.fromordinal(today.toordinal() - offset).isoformat()
+        url = f"{RAW_BASE}/logs/live_evening_{day}.log"
+        content = fetch_text(url)
+        if not content or not content.strip().startswith("{"):
+            continue
+        target = LOG_DIR / f"live_evening_{day}.log"
+        try:
+            if target.exists() and target.read_text(encoding="utf-8") == content:
+                continue
+        except OSError:
+            pass
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        log(f"synced evening log {day} from repository")
 
 def already_running() -> bool:
     if not LOCK.exists():
@@ -105,9 +157,13 @@ def main() -> int:
         if args.once:
             return 0 if publish_once() else 1
         log("public snapshot publisher started")
+        counter = 0
         while True:
             try:
                 publish_once()
+                if counter % 12 == 0:
+                    sync_from_repo()
+                counter += 1
             except Exception as exc:
                 log(f"publish loop error: {type(exc).__name__}: {str(exc)[:160]}")
             time.sleep(max(3, args.interval))

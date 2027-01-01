@@ -74,54 +74,59 @@ def load_json(path: Path) -> dict:
 
 
 def check_tick_task() -> dict:
-    """Read-only PowerShell Get-ScheduledTask query; never enables or disables."""
+    """Verify the local console task is off and GitHub Actions tick is succeeding."""
+    values: dict = {}
     cmd = [
-        "powershell.exe",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
         "$t = Get-ScheduledTask -TaskName 'Gold-QQQ-Trading-Bot-Tick' -ErrorAction Stop; "
         "$e = if ($null -ne $t.Enabled) { $t.Enabled } else { $t.Settings.Enabled }; "
-        "[pscustomobject]@{TaskName=[string]$t.TaskName; State=[string]$t.State; "
-        "Enabled=[bool]$e} | ConvertTo-Json -Compress",
+        "[pscustomobject]@{State=[string]$t.State; Enabled=[bool]$e} | ConvertTo-Json -Compress",
     ]
     try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=30,
-            encoding="utf-8", errors="replace",
-        )
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:200]
-            return {
-                "pass": False,
-                "reason": "scheduled task query failed",
-                "values": {"task_name": TICK_TASK, "error": detail},
-            }
-        raw = json.loads(proc.stdout.strip().lstrip("\ufeff"))
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                              encoding="utf-8", errors="replace")
+        raw = json.loads(proc.stdout.strip().lstrip("\ufeff")) if proc.returncode == 0 else {}
         if isinstance(raw, list):
             raw = raw[0] if raw else {}
-        enabled = bool(raw.get("Enabled", False))
-        state = str(raw.get("State", "unknown"))
-        passed = enabled and state == "Ready"
-        return {
-            "pass": passed,
-            "reason": (
-                "tick task enabled and Ready"
-                if passed
-                else f"tick task not healthy (Enabled={enabled}, State={state})"
-            ),
-            "values": {
-                "task_name": raw.get("TaskName", TICK_TASK),
-                "enabled": enabled,
-                "state": state,
-            },
-        }
+        values["local_task_state"] = raw.get("State", "unknown")
+        values["local_task_enabled"] = bool(raw.get("Enabled", False))
     except Exception as exc:
-        return {
-            "pass": False,
-            "reason": "scheduled task query error",
-            "values": {"task_name": TICK_TASK, "error": type(exc).__name__},
-        }
+        values["local_task_error"] = type(exc).__name__
+    try:
+        url = ("https://api.github.com/repos/Gurusharan-Fintech/Gold-QQQ-Trading-Bot/"
+               "actions/workflows/live-bot-tick.yml/runs?per_page=1")
+        with urlopen(url, timeout=20) as response:
+            payload = json.load(response)
+        runs = payload.get("workflow_runs") or []
+        run = runs[0] if runs else {}
+        created = parse_iso(run.get("created_at"))
+        age_hours = None
+        if created is not None:
+            age_hours = (datetime.now(NY_TZ) - created.astimezone(NY_TZ)).total_seconds() / 3600
+        values.update({
+            "workflow_run_id": run.get("id"),
+            "workflow_status": run.get("status"),
+            "workflow_conclusion": run.get("conclusion"),
+            "workflow_created_at": run.get("created_at"),
+            "workflow_age_hours": round(age_hours, 2) if age_hours is not None else None,
+        })
+        workflow_ok = (
+            run.get("status") == "completed"
+            and run.get("conclusion") == "success"
+            and age_hours is not None and age_hours <= 12
+        )
+    except Exception as exc:
+        values["workflow_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
+        workflow_ok = False
+    local_off = values.get("local_task_enabled") is False
+    passed = local_off and workflow_ok
+    if passed:
+        reason = "local tick task disabled and GitHub Actions tick is succeeding"
+    elif not local_off:
+        reason = "local tick task is enabled and may open a console"
+    else:
+        reason = "GitHub Actions tick run missing, failed, or stale"
+    return {"pass": passed, "reason": reason, "values": values}
 
 
 def check_evening_run(ny_date: date) -> dict:
