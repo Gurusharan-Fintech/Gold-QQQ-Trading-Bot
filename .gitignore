@@ -13,7 +13,6 @@ __pycache__/
 .DS_Store
 
 # Runtime and private state
-config/state.json
 logs/
 archive/
 calls/

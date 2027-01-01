@@ -1,0 +1,85 @@
+{
+  "initialized": "2026-11-20T08:00:08.650468+00:00",
+  "paper": true,
+  "holdings": {
+    "GLD": {
+      "qty": 281,
+      "sleeve": "core",
+      "entry_date": "2026-11-20",
+      "entry_price": 337.98,
+      "client_order_id": "lv-c84b7b43f12125ace0c0c536",
+      "broker_order_id": "8ce7bb19-3317-4210-a2b2-5e8797a90aa9",
+      "filled_at": "2026-11-23T09:31:30.957713-04:00"
+    }
+  },
+  "sleeve_stops": {},
+  "placed_order_ids": [
+    "1de4d663-4467-40e0-85a3-18f3a4f1d7d1",
+    "5f5f39e1-c498-45df-bce6-6e1aa618abc7",
+    "lv-646d81f9d523607ce4c32eea",
+    "lv-9219fe0ff533fca57b1e2fca",
+    "lv-c84b7b43f12125ace0c0c536",
+    "lv-ed97438b81c14f79b38ee923"
+  ],
+  "queued_orders": [],
+  "runs": [],
+  "first_run_complete": true,
+  "last_equity": 96937.17,
+  "last_equity_date": "2026-12-31",
+  "equity_high_water": 100000.0,
+  "last_evening_run_date": "2026-12-31",
+  "last_missed_alert_date": "2026-12-30",
+  "live_days": 5,
+  "last_lifecycle_date": "2026-12-31",
+  "sleeve_drawdowns": {
+    "USO": 0.0,
+    "QQQ": 0.0
+  },
+  "sleeve_tracking": {
+    "USO": {
+      "start": "2026-10-23",
+      "high_water": 169.52999877929688
+    },
+    "QQQ": {
+      "start": "2026-10-23",
+      "high_water": 704.4000244140625
+    }
+  },
+  "borrowing_stop_active": false,
+  "last_morning_run_date": "2026-12-31",
+  "fills": [
+    {
+      "date": "2026-11-27",
+      "fill_date": "2026-11-27T14:31:23.348472+00:00",
+      "ticker": "GLD",
+      "side": "sell",
+      "qty": 14,
+      "price": 333.06,
+      "client_order_id": "lv-9219fe0ff533fca57b1e2fca",
+      "broker_order_id": "1de4d663-4467-40e0-85a3-18f3a4f1d7d1",
+      "sleeve": "core"
+    },
+    {
+      "date": "2026-12-02",
+      "fill_date": "2026-12-02T14:32:08.494457+00:00",
+      "ticker": "GLD",
+      "side": "sell",
+      "qty": 16,
+      "price": 334.08,
+      "client_order_id": "lv-646d81f9d523607ce4c32eea",
+      "broker_order_id": "5f5f39e1-c498-45df-bce6-6e1aa618abc7",
+      "sleeve": "core"
+    },
+    {
+      "date": "2026-12-30",
+      "fill_date": "2026-12-30T09:31:57.088708-05:00",
+      "ticker": "GLD",
+      "side": "buy",
+      "qty": 2,
+      "price": 324.16,
+      "client_order_id": "lv-ed97438b81c14f79b38ee923",
+      "broker_order_id": "fd0f721e-5852-42aa-9a60-eb202a552d5f",
+      "sleeve": "core"
+    }
+  ]
+}

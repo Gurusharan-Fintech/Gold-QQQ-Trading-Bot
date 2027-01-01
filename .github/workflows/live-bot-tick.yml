@@ -2,11 +2,15 @@ name: Live Bot Tick
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: live-bot-tick
+  cancel-in-progress: false
 
 jobs:
   tick:
@@ -40,3 +44,25 @@ jobs:
 
       - name: Check New York time and run the real window if due
         run: python src/tick.py --real
+
+      - name: Commit bot state and evening log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add config/state.json
+          git add results/live_next_orders.json 2>/dev/null || true
+          git add -f logs/live_evening_*.log 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No bot state changes"
+            exit 0
+          fi
+          git commit -m "Update bot state after tick"
+          for attempt in 1 2 3; do
+            if git pull --rebase --autostash origin main && git push origin main; then
+              echo "State pushed"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "State push failed"
+          exit 1
